@@ -303,7 +303,7 @@
     if (type !== 1 && type !== 10) { return null; }
     const extras = parse(m.extras);
     return {
-      user: m.uid || m.userId, time: m.msgTime || m.messageTime, name: parse(m.profile).nickname || '익명',
+      user: m.uid || m.userId || m.userIdHash, time: m.msgTime || m.messageTime, name: parse(m.profile).nickname || '익명',
       text: m.msg || m.content || '', emojis: extras.emojis || {}, gift: type === 10 ? extras.payAmount || 0 : null
     };
   }
@@ -384,7 +384,49 @@
     chatId = id;
     connectChat();
   }
+  // ---------- 지난 방송의 채팅: 재생 위치에 맞춰 보여준다 ----------
+  const REPLAY_BACK = 30000; // 이동한 위치의 직전 30초 채팅부터 보여준다
+  let replay = null; // {no, list: [{at, m}], next, loading, last}
+
+  function openReplayChat(no) {
+    closeChat();
+    if (chatMode !== 'off') { replay = { no: no, list: [], next: null, loading: false, last: null }; }
+  }
+  function loadReplay(r, from) {
+    r.loading = true;
+    r.next = from;
+    api('/service/v1/videos/' + r.no + '/chats?playerMessageTime=' + Math.floor(from)).then((c) => {
+      if (r !== replay) { return; }
+      (c.videoChats || []).forEach((v) => {
+        const m = chatMessage(v);
+        if (m) { r.list.push({ at: v.playerMessageTime, m: m }); }
+      });
+      r.next = c.nextPlayerMessageTime > from ? c.nextPlayerMessageTime : null;
+      r.loading = false;
+    }).catch(() => { setTimeout(() => { r.loading = false; }, 5000); }); // 5초 뒤 같은 위치부터 다시 시도
+  }
+  setInterval(() => {
+    if (!replay || !hls || seekTo !== null || video.seeking || video.readyState < 2) { return; }
+    const now = video.currentTime * 1000;
+    if (replay.last === null || now < replay.last - 1000 || now > replay.last + 5000) {
+      // 처음이거나 다른 위치로 이동했다. 늦게 온 이전 응답은 객체가 달라 무시된다.
+      replay = { no: replay.no, list: [], next: null, loading: false, last: now };
+      queue = [];
+      $('lines').textContent = '';
+      loadReplay(replay, Math.max(0, now - REPLAY_BACK));
+      return;
+    }
+    replay.last = now;
+    let n = 0;
+    while (n < replay.list.length && replay.list[n].at <= now) { n++; }
+    replay.list.splice(0, n).forEach((x) => queue.push(x.m));
+    // 다음 묶음은 1분치가 남았을 때 미리 받는다.
+    const tail = replay.list[replay.list.length - 1];
+    if (!replay.loading && replay.next !== null && (!tail || tail.at - now < 60000)) { loadReplay(replay, replay.next); }
+  }, 300);
+
   function closeChat() {
+    replay = null;
     const ws = socket;
     chatId = null;
     socket = null;
@@ -394,13 +436,13 @@
     if (ws) { ws.close(); }
     $('lines').textContent = '';
   }
-  function layoutChat() { $('player').className = current && current.vod ? 'vod' : chatMode === 'off' ? '' : chatMode; }
+  function layoutChat() { $('player').className = (current && current.vod ? 'vod ' : '') + (chatMode === 'off' ? '' : chatMode); }
   function nextChatMode() {
     const names = Object.keys(CHAT_MODES);
     chatMode = names[(names.indexOf(chatMode) + 1) % names.length];
     write('chat', chatMode);
     layoutChat();
-    if (chatMode === 'off') { closeChat(); } else { openChat(current.chatId); }
+    if (chatMode === 'off') { closeChat(); } else if (!current.vod) { openChat(current.chatId); } else if (!replay) { openReplayChat(current.vod); }
   }
 
   // ---------- 플레이어 ----------
@@ -423,7 +465,8 @@
     { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
     { label: () => '처음부터', run: () => { video.currentTime = 0; play(); } },
     { label: () => (isFav(current.id) ? '★ 즐겨찾기 해제' : '☆ 즐겨찾기'), run: toggleFav },
-    { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality }
+    { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
+    { label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode }
   ];
   const LIVE_BUTTONS = [
     { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
@@ -444,6 +487,7 @@
     layoutChat();
     $('player').style.display = 'block';
     $('browse').style.display = 'none';
+    if (it.vod) { openReplayChat(it.vod); }
     $('ptitle').textContent = it.title;
     $('pinfo').textContent = it.name;
     start();
