@@ -60,10 +60,24 @@
       adult: live.adult, blocked: live.tvAppViewingPolicyType && live.tvAppViewingPolicyType !== 'ALLOWED'
     };
   }
+  function videoItem(v) {
+    return {
+      id: v.channel.channelId, name: v.channel.channelName, image: v.channel.channelImageUrl, vod: v.videoNo,
+      title: v.videoTitle, thumb: v.thumbnailImageUrl, badge: clock(v.duration),
+      sub: [(v.publishDate || '').slice(0, 10), v.videoCategoryValue].filter(Boolean).join(' · '),
+      adult: v.adult, blocked: v.tvAppViewingPolicyType && v.tvAppViewingPolicyType !== 'ALLOWED'
+    };
+  }
   function channelItem(c) {
     return { id: c.channelId, name: c.channelName, image: c.channelImageUrl, thumb: c.channelImageUrl, title: c.channelName, live: c.openLive };
   }
   const count = (n) => (n >= 10000 ? (n / 10000).toFixed(1) + '만' : String(n || 0));
+
+  function clock(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const two = (n) => (n < 10 ? '0' : '') + n;
+    return Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) + ':' + two(s % 60);
+  }
 
   // ---------- 목록 화면 ----------
   let tab = 0;
@@ -71,6 +85,8 @@
   let focus = -1; // -1이면 탭, 0 이상이면 카드
   let next = null; // 다음 페이지를 불러오는 함수
   let loading = false;
+  let focusFirst = false; // 불러온 뒤 첫 카드로 바로 이동
+  let saved = null; // 채널의 지난 방송 목록을 보는 동안 원래 목록을 보관한다
   let request = 0; // 탭을 바꾼 뒤 늦게 도착한 응답을 버리기 위한 번호
 
   function el(cls, text) {
@@ -84,21 +100,22 @@
     const c = el('card');
     const th = el('thumb');
     if (it.thumb) { th.style.backgroundImage = 'url("' + encodeURI(decodeURI(it.thumb)) + '")'; }
-    let badge = it.live ? (it.viewers === undefined ? 'LIVE' : 'LIVE ' + count(it.viewers)) : '오프라인';
+    let badge = it.badge ? it.badge : it.live ? (it.viewers === undefined ? 'LIVE' : 'LIVE ' + count(it.viewers)) : '오프라인';
     if (it.adult) { badge = '19세 · 시청 불가'; } else if (it.blocked) { badge = 'TV 시청 제한'; }
     th.appendChild(el('badge' + (it.live && !it.adult && !it.blocked ? ' live' : ''), badge));
     c.appendChild(th);
     c.appendChild(el('t', it.title));
-    c.appendChild(el('c', it.name + (it.category ? ' · ' + it.category : '')));
+    c.appendChild(el('c', it.sub || it.name + (it.category ? ' · ' + it.category : '')));
     return c;
   }
 
   function append(list) {
     const seen = {};
-    items.forEach((i) => { seen[i.id] = true; });
+    const key = (i) => i.vod || i.id;
+    items.forEach((i) => { seen[key(i)] = true; });
     list.forEach((it) => {
-      if (seen[it.id]) { return; }
-      seen[it.id] = true;
+      if (seen[key(it)]) { return; }
+      seen[key(it)] = true;
       items.push(it);
       $('grid').appendChild(card(it));
     });
@@ -126,6 +143,8 @@
       next = r.next;
       append(r.list);
       $('msg').textContent = items.length ? '' : r.empty;
+      if (focusFirst && items.length) { focus = 0; }
+      focusFirst = false;
       if (focus >= items.length) { focus = items.length - 1; }
       paint();
     }, (e) => {
@@ -180,8 +199,36 @@
     }));
   }
 
+  function videos(id, page) {
+    return () => api('/service/v1/channels/' + id + '/videos?sortType=LATEST&pagingType=PAGE&page=' + page + '&size=' + PAGE + '&videoType=REPLAY').then((c) => ({
+      list: c.data.map(videoItem),
+      next: page + 1 < c.totalPages ? videos(id, page + 1) : null,
+      empty: '지난 방송이 없습니다'
+    }));
+  }
+  function openChannel(ch) {
+    saved = { items: items, focus: focus, next: next };
+    $('sub').textContent = ch.name + ' · 지난 방송';
+    $('q').style.display = 'none';
+    focusFirst = true;
+    reset(videos(ch.id, 0));
+  }
+  function leaveChannel() {
+    const s = saved;
+    saved = null;
+    $('sub').textContent = '';
+    $('q').style.display = TABS[tab][0] === 'search' ? 'block' : 'none';
+    reset(null);
+    append(s.items);
+    next = s.next;
+    focus = s.focus;
+    paint();
+  }
+
   function openTab(i) {
     tab = i;
+    saved = null;
+    $('sub').textContent = '';
     const name = TABS[i][0];
     $('q').style.display = name === 'search' ? 'block' : 'none';
     if (name === 'popular') { reset(popular(null)); }
@@ -208,6 +255,7 @@
 
   function browseKey(k) {
     if (k === 'back') {
+      if (saved) { leaveChannel(); return; }
       if (focus >= 0) { focus = -1; paint(); return; }
       if (tab !== 0) { openTab(0); return; }
       if (window.tizen) { tizen.application.getCurrentApplication().exit(); }
@@ -224,7 +272,7 @@
       const it = items[focus];
       if (it.adult) { toast('19세 방송은 로그인이 필요해 볼 수 없습니다'); return; }
       if (it.blocked) { toast('TV 시청이 제한된 방송입니다'); return; }
-      openPlayer(it);
+      if (it.vod || it.live) { openPlayer(it); } else { openChannel(it); }
       return;
     }
     let f = focus;
@@ -346,7 +394,7 @@
     if (ws) { ws.close(); }
     $('lines').textContent = '';
   }
-  function layoutChat() { $('player').className = chatMode === 'off' ? '' : chatMode; }
+  function layoutChat() { $('player').className = current && current.vod ? 'vod' : chatMode === 'off' ? '' : chatMode; }
   function nextChatMode() {
     const names = Object.keys(CHAT_MODES);
     chatMode = names[(names.indexOf(chatMode) + 1) % names.length];
@@ -364,19 +412,36 @@
   let barTimer = null;
   let barOpen = false;
   let btn = 0;
+  let onSeek = false; // 다시보기에서 탐색 막대가 선택된 상태
+  let seekTo = null; // 이동할 위치(초). 연속 입력을 모아 한 번에 이동한다.
+  let seekTimer = null;
+  let seekCount = 0;
+  let positions = read('pos', []); // 이어보기: [[영상 번호, 초]] 최근 100개
+  let lastTime = 0;
 
-  const BUTTONS = [
+  const VOD_BUTTONS = [
+    { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
+    { label: () => '처음부터', run: () => { video.currentTime = 0; play(); } },
+    { label: () => (isFav(current.id) ? '★ 즐겨찾기 해제' : '☆ 즐겨찾기'), run: toggleFav },
+    { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality }
+  ];
+  const LIVE_BUTTONS = [
     { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
     { label: () => (isFav(current.id) ? '★ 즐겨찾기 해제' : '☆ 즐겨찾기'), run: toggleFav },
     { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
     { label: () => '실시간으로', run: goLive },
-    { label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode }
+    { label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode },
+    { label: () => '지난 방송', run: () => { const ch = current; closePlayer(true); openChannel(ch); } }
   ];
 
   function openPlayer(it) {
     current = it;
     retries = 0;
     btn = 0;
+    onSeek = !!it.vod;
+    seekTo = null;
+    lastTime = it.vod ? savedPosition(it.vod) : 0;
+    layoutChat();
     $('player').style.display = 'block';
     $('browse').style.display = 'none';
     $('ptitle').textContent = it.title;
@@ -388,17 +453,19 @@
   function destroy() {
     session++;
     clearTimeout(retryTimer);
+    clearTimeout(seekTimer);
     if (hls) { hls.destroy(); hls = null; }
   }
 
-  function closePlayer() {
+  function closePlayer(stay) {
+    savePosition();
     destroy();
     hideBar();
     closeChat();
     current = null;
     $('player').style.display = 'none';
     $('browse').style.display = 'block';
-    if (TABS[tab][0] === 'fav') { openTab(tab); } else { paint(); }
+    if (TABS[tab][0] === 'fav' && !saved && !stay) { openTab(tab); } else { paint(); }
   }
 
   function applyQuality() {
@@ -415,7 +482,83 @@
     if (p) { p.catch(() => {}); }
   }
 
+  function savedPosition(no) {
+    const p = positions.filter((x) => x[0] === no)[0];
+    return p ? p[1] : 0;
+  }
+  function savePosition() {
+    if (!current || !current.vod || !lastTime) { return; }
+    positions = positions.filter((x) => x[0] !== current.vod);
+    // 거의 끝까지 봤으면 다음에는 처음부터 재생한다.
+    if (lastTime > 30 && !(video.duration && lastTime > video.duration - 60)) { positions.unshift([current.vod, Math.floor(lastTime)]); }
+    positions = positions.slice(0, 100);
+    write('pos', positions);
+  }
+
+  function getText(url) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('GET', url);
+      x.setRequestHeader('Accept', 'application/dash+xml');
+      x.timeout = 10000;
+      x.onload = () => { if (x.status === 200) { resolve(x.responseText); } else { reject(new Error('HTTP ' + x.status)); } };
+      x.onerror = () => reject(new Error('연결 실패'));
+      x.ontimeout = () => reject(new Error('시간 초과'));
+      x.send();
+    });
+  }
+  // 재생 정보(MPD)에 들어 있는 HLS 주소를 꺼낸다.
+  function vodUrl(d) {
+    if (d.liveRewindPlaybackJson) { // 방송 직후 아직 변환 중인 영상
+      const m = JSON.parse(d.liveRewindPlaybackJson).media.filter((x) => x.protocol === 'HLS')[0];
+      if (m) { return Promise.resolve(m.path); }
+    }
+    if (!d.videoId || !d.inKey) { return Promise.reject(new Error('아직 볼 수 없는 영상')); }
+    return getText('https://apis.naver.com/neonplayer/vodplay/v2/playback/' + d.videoId + '?key=' + encodeURIComponent(d.inKey)).then((t) => {
+      const sets = new DOMParser().parseFromString(t, 'text/xml').getElementsByTagName('AdaptationSet');
+      const ts = Array.from(sets).filter((s) => s.getAttribute('mimeType') === 'video/mp2t' && s.getAttribute('nvod:m3u'))[0];
+      if (!ts) { throw new Error('HLS 없음'); }
+      return ts.getAttribute('nvod:m3u');
+    });
+  }
+
+  function attach(url, options, my) {
+    let recovered = false;
+    hls = new Hls(options);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { applyQuality(); play(); });
+    hls.on(Hls.Events.ERROR, (ev, e) => {
+      if (!e.fatal || my !== session) { return; }
+      if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
+      retry(e.details);
+    });
+    hls.loadSource(url);
+    hls.attachMedia(video);
+  }
+
+  function startVod() {
+    destroy();
+    const my = session;
+    $('pmsg').textContent = '영상을 여는 중...';
+    api('/service/v3/videos/' + current.vod).then((d) => {
+      if (my !== session) { return null; }
+      if (d.adult) { $('pmsg').textContent = '19세 영상은 로그인이 필요해 볼 수 없습니다'; return null; }
+      if (d.tvAppViewingPolicyType && d.tvAppViewingPolicyType !== 'ALLOWED') { $('pmsg').textContent = 'TV 시청이 제한된 영상입니다'; return null; }
+      $('ptitle').textContent = d.videoTitle;
+      $('pinfo').textContent = [current.name, current.sub].filter(Boolean).join(' · ');
+      return vodUrl(d).then((url) => {
+        if (my !== session) { return; }
+        const token = url.indexOf('_lsu_sa_=') > 0 ? url.slice(url.indexOf('?')) : '';
+        attach(url, {
+          maxBufferLength: 20, backBufferLength: 10, startPosition: lastTime || 0,
+          // 하위 재생목록과 영상 조각 주소에는 토큰이 없어 직접 붙인다.
+          xhrSetup: (xhr, u) => { if (token && u.indexOf('?') < 0) { xhr.open('GET', u + token, true); } }
+        }, my);
+      });
+    }).catch((e) => { if (my === session) { retry(e.message); } });
+  }
+
   function start() {
+    if (current.vod) { startVod(); return; }
     destroy();
     const my = session;
     $('pmsg').textContent = '방송을 여는 중...';
@@ -431,16 +574,7 @@
       openChat(current.chatId);
       $('ptitle').textContent = d.liveTitle;
       $('pinfo').textContent = [d.channel.channelName, d.liveCategoryValue, count(d.concurrentUserCount) + '명 시청 중'].filter(Boolean).join(' · ');
-      hls = new Hls({ maxBufferLength: 20, backBufferLength: 10 }); // TV 메모리 절약
-      let recovered = false;
-      hls.on(Hls.Events.MANIFEST_PARSED, () => { applyQuality(); play(); });
-      hls.on(Hls.Events.ERROR, (ev, e) => {
-        if (!e.fatal || my !== session) { return; }
-        if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
-        retry(e.details);
-      });
-      hls.loadSource(media.path);
-      hls.attachMedia(video);
+      attach(media.path, { maxBufferLength: 20, backBufferLength: 10 }, my); // TV 메모리 절약
     }).catch((e) => { if (my === session) { retry(e.message); } });
   }
 
@@ -470,7 +604,32 @@
 
   function paintBar() {
     $('btns').textContent = '';
-    BUTTONS.forEach((b, i) => $('btns').appendChild(el('btn' + (i === btn ? ' focus' : ''), b.label())));
+    buttons().forEach((b, i) => $('btns').appendChild(el('btn' + (i === btn && !onSeek ? ' focus' : ''), b.label())));
+    $('seek').className = onSeek ? 'focus' : '';
+    paintTime();
+  }
+  function buttons() { return current.vod ? VOD_BUTTONS : LIVE_BUTTONS; }
+  function paintTime() {
+    if (!current || !current.vod) { return; }
+    const t = seekTo === null ? video.currentTime || lastTime : seekTo;
+    const d = video.duration || 0;
+    $('fill').style.width = (d ? Math.min(100, t / d * 100) : 0) + '%';
+    $('time').textContent = clock(t) + ' / ' + clock(d);
+  }
+  // 누르고 있을수록 크게 이동한다: 10초 → 30초 → 1분 → 5분
+  function seekBy(dir) {
+    if (!video.duration) { return; }
+    seekCount++;
+    const step = seekCount > 30 ? 300 : seekCount > 15 ? 60 : seekCount > 5 ? 30 : 10;
+    const from = seekTo === null ? video.currentTime : seekTo;
+    seekTo = Math.max(0, Math.min(video.duration - 5, from + dir * step));
+    clearTimeout(seekTimer);
+    seekTimer = setTimeout(() => {
+      video.currentTime = seekTo;
+      lastTime = seekTo;
+      seekTo = null;
+      seekCount = 0;
+    }, 600);
   }
   function showBar() {
     barOpen = true;
@@ -490,14 +649,31 @@
     if (k === 'playpause') { togglePlay(); showBar(); return; }
     if (k === 'play') { play(); return; }
     if (k === 'pause') { video.pause(); return; }
+    if (current.vod && (k === 'left' || k === 'right') && (!barOpen || onSeek)) {
+      onSeek = true;
+      seekBy(k === 'left' ? -1 : 1);
+      showBar();
+      return;
+    }
     if (!barOpen) { showBar(); return; }
+    if (current.vod && k === 'up') { onSeek = true; }
+    if (current.vod && k === 'down') { onSeek = false; }
+    if (k === 'ok' && onSeek) { togglePlay(); showBar(); return; }
     if (k === 'left' && btn > 0) { btn--; }
-    if (k === 'right' && btn < BUTTONS.length - 1) { btn++; }
-    if (k === 'ok') { BUTTONS[btn].run(); }
-    showBar();
+    if (k === 'right' && btn < buttons().length - 1) { btn++; }
+    if (k === 'ok') { buttons()[btn].run(); }
+    if (current) { showBar(); } // '지난 방송'을 누르면 플레이어가 닫힌다
   }
 
   video.addEventListener('playing', () => { retries = 0; $('pmsg').textContent = ''; if (barOpen) { paintBar(); } });
+  video.addEventListener('timeupdate', () => {
+    if (!current || !current.vod || !hls || video.seeking || !video.currentTime) { return; }
+    lastTime = video.currentTime;
+    if (barOpen) { paintTime(); }
+  });
+  // TV를 그냥 꺼도 이어볼 수 있도록 주기적으로 저장한다.
+  setInterval(() => { if (current && current.vod && !video.paused) { savePosition(); } }, 15000);
+  video.addEventListener('ended', () => { if (current && current.vod) { $('pmsg').textContent = '영상이 끝났습니다'; showBar(); } });
   video.addEventListener('waiting', () => { if (hls) { $('pmsg').textContent = '버퍼링...'; } });
   video.addEventListener('pause', () => { if (barOpen) { paintBar(); } });
 

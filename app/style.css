@@ -6,6 +6,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#101214
 #tabs{display:flex}
 .tab{font-size:30px;padding:12px 32px;margin-right:12px;border-radius:40px;color:#aab2b8;border:4px solid transparent}
 .tab.on{color:#fff;background:#2a3036}
+#sub{margin-left:30px;font-size:30px;color:#00e68a;white-space:nowrap}
 #q{display:none;margin-left:24px;width:620px;height:64px;font-size:28px;padding:0 24px;color:#fff;background:#1d2226;border:4px solid #3a434a;border-radius:12px;outline:none}
 #view{height:950px;overflow:hidden}
 #grid{padding:10px 60px 60px;display:grid;grid-template-columns:repeat(4,426px);grid-gap:28px 32px;transition:transform .15s}
@@ -33,5 +34,10 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#101214
 #bar{position:absolute;left:0;bottom:0;width:1920px;padding:110px 70px 50px;background:linear-gradient(transparent,rgba(0,0,0,.92))}
 #ptitle{font-size:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #pinfo{font-size:26px;color:#c3cbd0;margin:12px 0 26px}
+#seek{display:none;align-items:center;height:52px;margin-bottom:20px;padding:0 16px;border:4px solid transparent;border-radius:12px}
+.vod #seek{display:flex}
+#track{flex:1;height:10px;border-radius:5px;background:#59636b;overflow:hidden}
+#fill{height:10px;width:0;background:#00e68a}
+#time{margin-left:24px;font-size:26px}
 #btns{display:flex}
 .btn{font-size:28px;padding:14px 30px;margin-right:18px;border-radius:12px;background:#2a3036;border:4px solid transparent}
