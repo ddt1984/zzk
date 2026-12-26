@@ -53,13 +53,15 @@
   }
 
   // ---------- 카드 데이터 ----------
+  // 19세와 TV 시청 제한은 이 앱에서 볼 수 없으므로 목록에 넣지 않는다.
+  const hidden = (x) => !!(x.adult || x.tvAppViewingPolicyType && x.tvAppViewingPolicyType !== 'ALLOWED');
   function liveItem(live, channel) {
     return {
       id: channel.channelId, name: channel.channelName, image: channel.channelImageUrl,
       title: live.liveTitle, thumb: (live.liveImageUrl || '').replace('{type}', '270') || live.defaultThumbnailImageUrl,
       wide: (live.liveImageUrl || '').replace('{type}', '720') || live.defaultThumbnailImageUrl,
       viewers: live.concurrentUserCount, category: live.liveCategoryValue, live: true,
-      adult: live.adult, blocked: live.tvAppViewingPolicyType && live.tvAppViewingPolicyType !== 'ALLOWED'
+      hidden: hidden(live)
     };
   }
   function videoItem(v) {
@@ -67,7 +69,7 @@
       id: v.channel.channelId, name: v.channel.channelName, image: v.channel.channelImageUrl, vod: v.videoNo,
       title: v.videoTitle, thumb: (v.thumbnailImageUrl || '').replace(/^(https:\/\/video-phinf\.pstatic\.net\/[^?]+)$/, '$1?type=w480'), wide: v.thumbnailImageUrl, duration: v.duration, badge: clock(v.duration),
       sub: [(v.publishDate || '').slice(0, 10), v.videoCategoryValue].filter(Boolean).join(' · '),
-      adult: v.adult, blocked: v.tvAppViewingPolicyType && v.tvAppViewingPolicyType !== 'ALLOWED'
+      hidden: hidden(v)
     };
   }
   function channelItem(c) {
@@ -104,13 +106,11 @@
     node.style.backgroundImage = url ? 'url("' + String(url).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
   }
   function badgeOf(it) {
-    if (it.adult) { return '19세 · 시청 불가'; }
-    if (it.blocked) { return 'TV 시청 제한'; }
     if (it.badge) { return it.badge; }
     if (!it.live) { return '오프라인'; }
     return it.viewers === undefined ? 'LIVE' : 'LIVE ' + count(it.viewers);
   }
-  const isLive = (it) => it.live && !it.adult && !it.blocked;
+  const isLive = (it) => it.live;
 
   function card(it) {
     const c = el('card');
@@ -120,7 +120,7 @@
       const face = el('face big');
       setImage(face, it.image);
       th.appendChild(face);
-    } else if (it.adult) { th.appendChild(el('lock', '19')); } else { setImage(th, it.thumb); }
+    } else { setImage(th, it.thumb); }
     th.appendChild(el('badge' + (isLive(it) ? ' live' : ''), badgeOf(it)));
     const at = it.vod ? savedPosition(it.vod) : 0;
     if (at && it.duration) { th.appendChild(el('seen')).style.width = Math.min(100, at / it.duration * 100) + '%'; }
@@ -148,7 +148,7 @@
     $('hname').textContent = it.name;
     $('hsub').textContent = it.sub || it.category || '';
     setImage($('hface'), it.image);
-    shotTimer = setTimeout(() => showShot(it.adult ? '' : it.wide || ''), 350);
+    shotTimer = setTimeout(() => showShot(it.wide || ''), 350);
   }
   function showShot(url) {
     if (url === shotUrl) { return; }
@@ -168,10 +168,7 @@
     img.src = url;
   }
 
-  let toastTimer = null;
   function say(text) {
-    clearTimeout(toastTimer);
-    $('msg').className = '';
     $('msg').textContent = text;
   }
 
@@ -238,9 +235,11 @@
       if (my !== request) { return; }
       loading = false;
       next = r.next;
-      if (items.length) { pending = r.list; feed(); return; }
+      const list = r.list.filter((i) => !i.hidden);
+      if (items.length) { pending = list; feed(); return; }
+      if (!list.length && next) { more(); return; }
       $('grid').textContent = '';
-      append(r.list);
+      append(list);
       say(items.length ? '' : r.empty);
       if (focusFirst && items.length) { focus = 0; }
       focusFirst = false;
@@ -281,7 +280,11 @@
   function favorites() {
     return Promise.all(favs.map((f) => api('/service/v1/channels/' + f.id).then((c) => {
       if (!c.openLive) { return channelItem(c); }
-      return api('/service/v2/channels/' + f.id + '/live-detail').then((l) => liveItem(l, c));
+      return api('/service/v2/channels/' + f.id + '/live-detail').then((l) => {
+        const it = liveItem(l, c);
+        // 방송은 볼 수 없어도 즐겨찾기한 채널의 지난 방송은 열 수 있게 한다.
+        return it.hidden ? Object.assign(channelItem(c), { live: false, badge: '지난 방송' }) : it;
+      });
     }).catch(() => ({ id: f.id, name: f.name, image: f.image, thumb: f.image, title: f.name, live: false })))).then((list) => ({
       list: list.filter((i) => i.live).concat(list.filter((i) => !i.live)),
       next: null,
@@ -351,14 +354,6 @@
     if (word) { reset(search(word)); }
   }
 
-  function toast(text) {
-    clearTimeout(toastTimer);
-    say('');
-    $('msg').className = 'toast';
-    $('msg').appendChild(document.createElement('span')).textContent = text;
-    toastTimer = setTimeout(() => say(''), 2500);
-  }
-
   function browseKey(k) {
     if (k === 'back') {
       if (saved) { leaveChannel(); return; }
@@ -376,8 +371,6 @@
     }
     if (k === 'ok') {
       const it = items[focus];
-      if (it.adult) { toast('19세 방송은 로그인이 필요해 볼 수 없습니다'); return; }
-      if (it.blocked) { toast('TV 시청이 제한된 방송입니다'); return; }
       if (it.vod || it.live) { openPlayer(it); } else { openChannel(it); }
       return;
     }
