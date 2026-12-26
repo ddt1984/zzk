@@ -20,6 +20,15 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#101214
 #msg{position:absolute;left:0;top:480px;width:1920px;text-align:center;font-size:32px;color:#a3adb4;pointer-events:none;white-space:pre-line}
 #player{display:none;position:absolute;left:0;top:0;width:1920px;height:1080px;background:#000}
 #video{width:1920px;height:1080px}
+#chat{display:none;position:absolute;right:0;top:0;width:440px;height:1080px;overflow:hidden;padding:20px;font-size:25px;line-height:1.45;word-break:break-all}
+#chat .line{margin-top:9px}
+#chat .n{font-weight:bold;margin-right:10px}
+#chat img{height:38px;vertical-align:middle}
+#chat .gift{padding:8px 12px;border-radius:8px;background:#4a3a10}
+#lines{position:absolute;left:20px;right:20px;bottom:20px}
+.side #chat{display:block;background:#15181b}
+.side #video,.side #pmsg,.side #bar{width:1480px}
+.over #chat{display:block;top:300px;height:560px;right:20px;border-radius:14px;background:rgba(0,0,0,.45);text-shadow:0 0 4px #000}
 #pmsg{position:absolute;left:0;top:480px;width:1920px;text-align:center;font-size:36px;text-shadow:0 0 8px #000}
 #bar{position:absolute;left:0;bottom:0;width:1920px;padding:110px 70px 50px;background:linear-gradient(transparent,rgba(0,0,0,.92))}
 #ptitle{font-size:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

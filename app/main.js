@@ -20,6 +20,7 @@
   function write(key, v) { localStorage.setItem('zzk.' + key, JSON.stringify(v)); }
   let favs = read('favs', []); // [{id, name, image}]
   let quality = read('quality', 1080);
+  let chatMode = read('chat', 'side');
   const isFav = (id) => favs.some((f) => f.id === id);
 
   // ---------- API ----------
@@ -234,6 +235,126 @@
     if (f < items.length) { focus = f; paint(); }
   }
 
+  // ---------- 채팅 (로그인 없이 읽기 전용) ----------
+  const CHAT_MODES = { side: '옆에', over: '영상 위', off: '끔' };
+  const CHAT_MAX = 40;
+  const NAME_COLORS = ['#ff9f9f', '#ffc27a', '#f5e27a', '#a6e88a', '#7ce0c3', '#83c9ff', '#b3a6ff', '#f2a3e6'];
+  let chatId = null;
+  let socket = null;
+  let chatTimer = null;
+  let chatFails = 0;
+  let queue = [];
+
+  function parse(text) { try { return JSON.parse(text) || {}; } catch (e) { return {}; } }
+
+  // 최근 채팅(15101)과 실시간 채팅(93101, 93102)은 필드 이름이 다르다.
+  function chatMessage(m) {
+    const status = m.msgStatusType || m.messageStatusType;
+    if (status && status !== 'NORMAL') { return null; }
+    const type = m.msgTypeCode || m.messageTypeCode;
+    if (type !== 1 && type !== 10) { return null; }
+    const extras = parse(m.extras);
+    return {
+      user: m.uid || m.userId, time: m.msgTime || m.messageTime, name: parse(m.profile).nickname || '익명',
+      text: m.msg || m.content || '', emojis: extras.emojis || {}, gift: type === 10 ? extras.payAmount || 0 : null
+    };
+  }
+
+  function chatLine(m) {
+    const line = el('line' + (m.gift !== null ? ' gift' : ''));
+    line.zzk = m;
+    const name = document.createElement('span');
+    let hash = 0;
+    for (let i = 0; i < m.name.length; i++) { hash = (hash * 31 + m.name.charCodeAt(i)) % 9973; }
+    name.className = 'n';
+    name.style.color = NAME_COLORS[hash % NAME_COLORS.length];
+    name.textContent = m.name + (m.gift ? ' · 치즈 ' + m.gift : '');
+    line.appendChild(name);
+    m.text.split(/(\{:[^:}]+:\})/).forEach((part) => {
+      const key = /^\{:([^:}]+):\}$/.exec(part);
+      const url = key && m.emojis[key[1]];
+      if (typeof url === 'string' && url.indexOf('https://') === 0) {
+        const img = document.createElement('img');
+        img.src = url;
+        line.appendChild(img);
+      } else if (part) { line.appendChild(document.createTextNode(part)); }
+    });
+    return line;
+  }
+
+  // 채팅이 몰려도 TV가 느려지지 않도록 모아서 그리고 오래된 줄은 지운다.
+  setInterval(() => {
+    if (!queue.length) { return; }
+    const box = document.createDocumentFragment();
+    queue.slice(-CHAT_MAX).forEach((m) => box.appendChild(chatLine(m)));
+    queue = [];
+    $('lines').appendChild(box);
+    while ($('lines').children.length > CHAT_MAX) { $('lines').removeChild($('lines').firstChild); }
+  }, 300);
+
+  function removeBlind(b) {
+    const hit = (m) => m.user === b.userId && m.time === b.messageTime;
+    queue = queue.filter((m) => !hit(m));
+    Array.from($('lines').children).forEach((l) => { if (hit(l.zzk)) { $('lines').removeChild(l); } });
+  }
+
+  function connectChat() {
+    const id = chatId;
+    getJson('/nng_main/v1/chats/access-token?channelId=' + id + '&chatType=STREAMING').then((r) => {
+      if (id !== chatId || socket) { return; }
+      const ws = new WebSocket('wss://kr-ss' + (Math.floor(Math.random() * 5) + 1) + '.chat.naver.com/chat');
+      const send = (o) => ws.send(JSON.stringify(Object.assign({ ver: '3', svcid: 'game', cid: id }, o)));
+      socket = ws;
+      ws.onopen = () => send({ cmd: 100, tid: 1, bdy: { uid: null, devType: 2001, accTkn: r.content.accessToken, auth: 'READ' } });
+      ws.onmessage = (e) => {
+        if (socket !== ws) { return; }
+        const m = parse(e.data);
+        if (m.cmd === 0) { ws.send('{"ver":"3","cmd":10000}'); }
+        if (m.cmd === 10100 && m.bdy && m.bdy.sid) {
+          chatFails = 0;
+          $('lines').textContent = '';
+          send({ cmd: 5101, tid: 2, sid: m.bdy.sid, bdy: { recentMessageCount: 30 } });
+        }
+        let list = [];
+        if (m.cmd === 15101) { list = m.bdy.messageList || []; }
+        if (m.cmd === 93101 || m.cmd === 93102) { list = m.bdy || []; }
+        list.map(chatMessage).forEach((c) => { if (c) { queue.push(c); } });
+        if (m.cmd === 94008) { removeBlind(m.bdy); }
+      };
+      ws.onclose = () => { if (socket === ws) { socket = null; retryChat(); } };
+    }).catch(() => { if (id === chatId) { retryChat(); } });
+  }
+  function retryChat() {
+    clearTimeout(chatTimer);
+    chatFails++;
+    chatTimer = setTimeout(connectChat, Math.min(30000, 3000 * chatFails));
+  }
+  function openChat(id) {
+    if (id === chatId || chatMode === 'off') { return; }
+    closeChat();
+    if (!id) { return; }
+    chatId = id;
+    connectChat();
+  }
+  function closeChat() {
+    const ws = socket;
+    chatId = null;
+    socket = null;
+    chatFails = 0;
+    queue = [];
+    clearTimeout(chatTimer);
+    if (ws) { ws.close(); }
+    $('lines').textContent = '';
+  }
+  function layoutChat() { $('player').className = chatMode === 'off' ? '' : chatMode; }
+  function nextChatMode() {
+    const names = Object.keys(CHAT_MODES);
+    chatMode = names[(names.indexOf(chatMode) + 1) % names.length];
+    write('chat', chatMode);
+    layoutChat();
+    if (chatMode === 'off') { closeChat(); } else { openChat(current.chatId); }
+  }
+
   // ---------- 플레이어 ----------
   let current = null;
   let hls = null;
@@ -248,7 +369,8 @@
     { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
     { label: () => (isFav(current.id) ? '★ 즐겨찾기 해제' : '☆ 즐겨찾기'), run: toggleFav },
     { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
-    { label: () => '실시간으로', run: goLive }
+    { label: () => '실시간으로', run: goLive },
+    { label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode }
   ];
 
   function openPlayer(it) {
@@ -272,6 +394,7 @@
   function closePlayer() {
     destroy();
     hideBar();
+    closeChat();
     current = null;
     $('player').style.display = 'none';
     $('browse').style.display = 'block';
@@ -304,6 +427,8 @@
       const list = d.livePlaybackJson ? JSON.parse(d.livePlaybackJson).media : [];
       const media = list.filter((m) => m.mediaId === 'HLS')[0];
       if (!media) { $('pmsg').textContent = '재생할 수 없는 방송입니다'; return; }
+      current.chatId = d.chatChannelId;
+      openChat(current.chatId);
       $('ptitle').textContent = d.liveTitle;
       $('pinfo').textContent = [d.channel.channelName, d.liveCategoryValue, count(d.concurrentUserCount) + '명 시청 중'].filter(Boolean).join(' · ');
       hls = new Hls({ maxBufferLength: 20, backBufferLength: 10 }); // TV 메모리 절약
@@ -392,6 +517,8 @@
   });
 
   TABS.forEach((t) => $('tabs').appendChild(el('tab', t[1])));
+  $('chat').appendChild(el('')).id = 'lines';
+  layoutChat();
   hideBar();
   $('msg').textContent = '시작하는 중...';
   waitService(20).then(() => openTab(0), () => {

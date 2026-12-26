@@ -7,6 +7,8 @@ var https = require('https');
 
 var PORT = 8788; // main.js의 SERVICE와 같아야 한다.
 var HOST = 'api.chzzk.naver.com';
+var CHAT_HOST = 'comm-api.game.naver.com';
+var CHAT_TOKEN = /^\/nng_main\/v1\/chats\/access-token\?channelId=[A-Za-z0-9_-]+&chatType=STREAMING$/;
 var ALLOWED = [
   /^\/service\/v1\/lives(\?.*)?$/,
   /^\/service\/v1\/search\/(lives|channels)\?.*$/,
@@ -31,11 +33,12 @@ function handle(req, res) {
     send(200, JSON.stringify({ node: process.version }));
     return;
   }
-  if (req.method !== 'GET' || !ALLOWED.some(function (r) { return r.test(req.url); })) {
+  var isChat = CHAT_TOKEN.test(req.url);
+  if (req.method !== 'GET' || !isChat && !ALLOWED.some(function (r) { return r.test(req.url); })) {
     send(404, '{"error":"not allowed"}');
     return;
   }
-  var up = https.get({ hostname: HOST, path: req.url, headers: { 'User-Agent': UA } }, function (r) {
+  var up = https.get({ hostname: isChat ? CHAT_HOST : HOST, path: req.url, headers: { 'User-Agent': UA } }, function (r) {
     var chunks = [];
     r.on('data', function (c) { chunks.push(c); });
     r.on('end', function () { send(r.statusCode, Buffer.concat(chunks)); });
