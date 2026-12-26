@@ -1,14 +1,16 @@
 // TV에 내장된 Node.js에서 실행되는 서비스. 외부 패키지 없음.
-// 치지직 조회 API 두 종류만 전달하며, 127.0.0.1에만 열어 TV 밖에서는 접근할 수 없다.
+// 아래 ALLOWED에 있는 치지직 조회 API만 전달하며, 127.0.0.1에만 열어 TV 밖에서는 접근할 수 없다.
 // 구형 Node를 고려해 ES5 문법과 기본 모듈만 사용한다.
 'use strict';
 var http = require('http');
 var https = require('https');
 
-var PORT = 8787;
+var PORT = 8788; // main.js의 SERVICE와 같아야 한다.
 var HOST = 'api.chzzk.naver.com';
 var ALLOWED = [
   /^\/service\/v1\/lives(\?.*)?$/,
+  /^\/service\/v1\/search\/(lives|channels)\?.*$/,
+  /^\/service\/v1\/channels\/[0-9a-f]{32}$/,
   /^\/service\/v2\/channels\/[0-9a-f]{32}\/live-detail$/
 ];
 var UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36';
