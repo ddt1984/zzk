@@ -4,7 +4,7 @@
   const SERVICE = 'http://127.0.0.1:8788';
   const COLS = 4;
   const PAGE = 20;
-  const ROW_HEIGHT = 384; // 카드 356 + 간격 28
+  const ROW_HEIGHT = 378; // 카드 348 + 간격 30
   const TABS = [['popular', '인기'], ['fav', '즐겨찾기'], ['search', '검색']];
   const QUALITIES = [0, 1080, 720, 480]; // 0 = 자동
   const $ = (id) => document.getElementById(id);
@@ -56,6 +56,7 @@
     return {
       id: channel.channelId, name: channel.channelName, image: channel.channelImageUrl,
       title: live.liveTitle, thumb: (live.liveImageUrl || '').replace('{type}', '480') || live.defaultThumbnailImageUrl,
+      wide: (live.liveImageUrl || '').replace('{type}', '720') || live.defaultThumbnailImageUrl,
       viewers: live.concurrentUserCount, category: live.liveCategoryValue, live: true,
       adult: live.adult, blocked: live.tvAppViewingPolicyType && live.tvAppViewingPolicyType !== 'ALLOWED'
     };
@@ -63,7 +64,7 @@
   function videoItem(v) {
     return {
       id: v.channel.channelId, name: v.channel.channelName, image: v.channel.channelImageUrl, vod: v.videoNo,
-      title: v.videoTitle, thumb: v.thumbnailImageUrl, badge: clock(v.duration),
+      title: v.videoTitle, thumb: v.thumbnailImageUrl, wide: v.thumbnailImageUrl, duration: v.duration, badge: clock(v.duration),
       sub: [(v.publishDate || '').slice(0, 10), v.videoCategoryValue].filter(Boolean).join(' · '),
       adult: v.adult, blocked: v.tvAppViewingPolicyType && v.tvAppViewingPolicyType !== 'ALLOWED'
     };
@@ -96,17 +97,78 @@
     return d;
   }
 
+  function setImage(node, url) {
+    node.style.backgroundImage = url ? 'url("' + String(url).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
+  }
+  function badgeOf(it) {
+    if (it.adult) { return '19세 · 시청 불가'; }
+    if (it.blocked) { return 'TV 시청 제한'; }
+    if (it.badge) { return it.badge; }
+    if (!it.live) { return '오프라인'; }
+    return it.viewers === undefined ? 'LIVE' : 'LIVE ' + count(it.viewers);
+  }
+  const isLive = (it) => it.live && !it.adult && !it.blocked;
+
   function card(it) {
     const c = el('card');
     const th = el('thumb');
-    if (it.thumb) { th.style.backgroundImage = 'url("' + encodeURI(decodeURI(it.thumb)) + '")'; }
-    let badge = it.badge ? it.badge : it.live ? (it.viewers === undefined ? 'LIVE' : 'LIVE ' + count(it.viewers)) : '오프라인';
-    if (it.adult) { badge = '19세 · 시청 불가'; } else if (it.blocked) { badge = 'TV 시청 제한'; }
-    th.appendChild(el('badge' + (it.live && !it.adult && !it.blocked ? ' live' : ''), badge));
+    const channelOnly = it.viewers === undefined && !it.vod;
+    if (channelOnly) {
+      const face = el('face big');
+      setImage(face, it.image);
+      th.appendChild(face);
+    } else if (it.adult) { th.appendChild(el('lock', '19')); } else { setImage(th, it.thumb); }
+    th.appendChild(el('badge' + (isLive(it) ? ' live' : ''), badgeOf(it)));
+    const at = it.vod ? savedPosition(it.vod) : 0;
+    if (at && it.duration) { th.appendChild(el('seen')).style.width = Math.min(100, at / it.duration * 100) + '%'; }
     c.appendChild(th);
-    c.appendChild(el('t', it.title));
-    c.appendChild(el('c', it.sub || it.name + (it.category ? ' · ' + it.category : '')));
+    const meta = c.appendChild(el('meta'));
+    if (!channelOnly && !it.vod) { setImage(meta.appendChild(el('face')), it.image); }
+    const words = meta.appendChild(el('words'));
+    words.appendChild(el('t', it.title));
+    words.appendChild(el('c' + (!it.vod && isFav(it.id) ? ' fav' : ''), it.sub || it.name + (it.category ? ' · ' + it.category : '')));
     return c;
+  }
+
+  // 선택한 방송을 위쪽에 크게 보여준다. 빠르게 이동할 때는 그림을 바꾸지 않는다.
+  let shotTimer = null;
+  let shotUrl = '';
+  function paintHero() {
+    const it = items[Math.max(focus, 0)];
+    $('hero').className = it ? '' : 'none';
+    clearTimeout(shotTimer);
+    if (!it) { showShot(''); return; }
+    $('hbadge').className = isLive(it) ? 'live' : '';
+    $('hbadge').textContent = isLive(it) && it.viewers !== undefined ? 'LIVE  ' + count(it.viewers) + '명 시청 중' : badgeOf(it);
+    $('htitle').textContent = it.title;
+    $('hname').textContent = it.name;
+    $('hsub').textContent = it.sub || it.category || '';
+    setImage($('hface'), it.image);
+    shotTimer = setTimeout(() => showShot(it.adult ? '' : it.wide || ''), 220);
+  }
+  function showShot(url) {
+    if (url === shotUrl) { return; }
+    shotUrl = url;
+    const on = document.querySelector('.shot.on');
+    if (!url) { if (on) { on.classList.remove('on'); } return; }
+    const img = new Image();
+    img.onload = () => {
+      if (url !== shotUrl) { return; }
+      const shots = document.querySelectorAll('.shot');
+      const to = shots[0].classList.contains('on') ? shots[1] : shots[0];
+      const from = to === shots[0] ? shots[1] : shots[0];
+      setImage(to, url);
+      to.classList.add('on');
+      from.classList.remove('on');
+    };
+    img.src = url;
+  }
+
+  let toastTimer = null;
+  function say(text) {
+    clearTimeout(toastTimer);
+    $('msg').className = '';
+    $('msg').textContent = text;
   }
 
   function append(list) {
@@ -129,7 +191,10 @@
     if (old) { old.classList.remove('focus'); }
     if (focus >= 0 && $('grid').children[focus]) { $('grid').children[focus].classList.add('focus'); }
     const row = Math.max(0, Math.floor(focus / COLS));
-    $('grid').style.transform = 'translateY(' + -Math.max(0, row - 1) * ROW_HEIGHT + 'px)';
+    // 선택한 줄은 항상 같은 높이에 있고, 아래로 가면 대표 화면이 위로 밀려난다.
+    $('page').style.transform = 'translateY(' + -row * ROW_HEIGHT + 'px)';
+    $('browse').className = row ? 'deep' : '';
+    paintHero();
     if (next && !loading && focus >= items.length - COLS * 2) { more(); }
   }
 
@@ -141,8 +206,9 @@
       if (my !== request) { return; }
       loading = false;
       next = r.next;
+      if (!items.length) { $('grid').textContent = ''; }
       append(r.list);
-      $('msg').textContent = items.length ? '' : r.empty;
+      say(items.length ? '' : r.empty);
       if (focusFirst && items.length) { focus = 0; }
       focusFirst = false;
       if (focus >= items.length) { focus = items.length - 1; }
@@ -151,7 +217,7 @@
       if (my !== request) { return; }
       loading = false;
       next = null;
-      if (!items.length) { $('msg').textContent = '불러오지 못했습니다 (' + e.message + ')\n확인 버튼을 누르면 다시 시도합니다'; }
+      if (!items.length) { $('grid').textContent = ''; say('불러오지 못했습니다 (' + e.message + ')\n확인 버튼을 누르면 다시 시도합니다'); }
     });
   }
 
@@ -162,7 +228,8 @@
     focus = -1;
     next = loader;
     $('grid').textContent = '';
-    $('msg').textContent = loader ? '불러오는 중...' : '';
+    say('');
+    if (loader) { for (let i = 0; i < 8; i++) { $('grid').appendChild(el('skel')).appendChild(el('thumb')); } }
     paint();
   }
 
@@ -236,7 +303,7 @@
     if (name === 'search') {
       reset(null);
       $('q').value = '';
-      $('msg').textContent = '확인 버튼을 눌러 검색어를 입력하세요';
+      say('확인 버튼을 눌러 검색어를 입력하세요');
     }
   }
 
@@ -246,11 +313,12 @@
     if (word) { reset(search(word)); }
   }
 
-  let toastTimer = null;
   function toast(text) {
     clearTimeout(toastTimer);
-    $('msg').textContent = text;
-    toastTimer = setTimeout(() => { if (items.length) { $('msg').textContent = ''; } }, 2500);
+    say('');
+    $('msg').className = 'toast';
+    $('msg').appendChild(document.createElement('span')).textContent = text;
+    toastTimer = setTimeout(() => say(''), 2500);
   }
 
   function browseKey(k) {
@@ -447,6 +515,10 @@
 
   // ---------- 플레이어 ----------
   let current = null;
+  function notice(text) {
+    $('pmsg').className = /\.\.\./.test(text) ? 'busy' : '';
+    $('pmsg').textContent = text;
+  }
   let hls = null;
   let session = 0;
   let retries = 0;
@@ -462,19 +534,19 @@
   let lastTime = 0;
 
   const VOD_BUTTONS = [
-    { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
-    { label: () => '처음부터', run: () => { video.currentTime = 0; play(); } },
-    { label: () => (isFav(current.id) ? '★ 즐겨찾기 해제' : '☆ 즐겨찾기'), run: toggleFav },
-    { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
-    { label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode }
+    { icon: 'play', label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
+    { icon: 'restart', label: () => '처음부터', run: () => { video.currentTime = 0; play(); } },
+    { icon: 'star', label: () => (isFav(current.id) ? '즐겨찾기 해제' : '즐겨찾기'), run: toggleFav },
+    { icon: 'quality', label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
+    { icon: 'chat', label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode }
   ];
   const LIVE_BUTTONS = [
-    { label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
-    { label: () => (isFav(current.id) ? '★ 즐겨찾기 해제' : '☆ 즐겨찾기'), run: toggleFav },
-    { label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
-    { label: () => '실시간으로', run: goLive },
-    { label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode },
-    { label: () => '지난 방송', run: () => { const ch = current; closePlayer(true); openChannel(ch); } }
+    { icon: 'play', label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
+    { icon: 'star', label: () => (isFav(current.id) ? '즐겨찾기 해제' : '즐겨찾기'), run: toggleFav },
+    { icon: 'quality', label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
+    { icon: 'live', label: () => '실시간으로', run: goLive },
+    { icon: 'chat', label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode },
+    { icon: 'history', label: () => '지난 방송', run: () => { const ch = current; closePlayer(true); openChannel(ch); } }
   ];
 
   function openPlayer(it) {
@@ -488,6 +560,7 @@
     $('player').style.display = 'block';
     $('browse').style.display = 'none';
     if (it.vod) { openReplayChat(it.vod); }
+    setImage($('pface'), it.image);
     $('ptitle').textContent = it.title;
     $('pinfo').textContent = it.name;
     start();
@@ -509,7 +582,10 @@
     current = null;
     $('player').style.display = 'none';
     $('browse').style.display = 'block';
-    if (TABS[tab][0] === 'fav' && !saved && !stay) { openTab(tab); } else { paint(); }
+    if (TABS[tab][0] === 'fav' && !saved && !stay) { openTab(tab); return; }
+    // 이어보기 위치와 즐겨찾기 표시를 새로 그린다.
+    if (items[focus]) { $('grid').replaceChild(card(items[focus]), $('grid').children[focus]); }
+    paint();
   }
 
   function applyQuality() {
@@ -582,11 +658,11 @@
   function startVod() {
     destroy();
     const my = session;
-    $('pmsg').textContent = '영상을 여는 중...';
+    notice('영상을 여는 중...');
     api('/service/v3/videos/' + current.vod).then((d) => {
       if (my !== session) { return null; }
-      if (d.adult) { $('pmsg').textContent = '19세 영상은 로그인이 필요해 볼 수 없습니다'; return null; }
-      if (d.tvAppViewingPolicyType && d.tvAppViewingPolicyType !== 'ALLOWED') { $('pmsg').textContent = 'TV 시청이 제한된 영상입니다'; return null; }
+      if (d.adult) { notice('19세 영상은 로그인이 필요해 볼 수 없습니다'); return null; }
+      if (d.tvAppViewingPolicyType && d.tvAppViewingPolicyType !== 'ALLOWED') { notice('TV 시청이 제한된 영상입니다'); return null; }
       $('ptitle').textContent = d.videoTitle;
       $('pinfo').textContent = [current.name, current.sub].filter(Boolean).join(' · ');
       return vodUrl(d).then((url) => {
@@ -605,15 +681,15 @@
     if (current.vod) { startVod(); return; }
     destroy();
     const my = session;
-    $('pmsg').textContent = '방송을 여는 중...';
+    notice('방송을 여는 중...');
     api('/service/v2/channels/' + current.id + '/live-detail').then((d) => {
       if (my !== session) { return; }
-      if (d.status !== 'OPEN') { $('pmsg').textContent = '방송이 종료되었거나 방송 중이 아닙니다'; return; }
-      if (d.adult) { $('pmsg').textContent = '19세 방송은 로그인이 필요해 볼 수 없습니다'; return; }
-      if (d.tvAppViewingPolicyType && d.tvAppViewingPolicyType !== 'ALLOWED') { $('pmsg').textContent = 'TV 시청이 제한된 방송입니다'; return; }
+      if (d.status !== 'OPEN') { notice('방송이 종료되었거나 방송 중이 아닙니다'); return; }
+      if (d.adult) { notice('19세 방송은 로그인이 필요해 볼 수 없습니다'); return; }
+      if (d.tvAppViewingPolicyType && d.tvAppViewingPolicyType !== 'ALLOWED') { notice('TV 시청이 제한된 방송입니다'); return; }
       const list = d.livePlaybackJson ? JSON.parse(d.livePlaybackJson).media : [];
       const media = list.filter((m) => m.mediaId === 'HLS')[0];
-      if (!media) { $('pmsg').textContent = '재생할 수 없는 방송입니다'; return; }
+      if (!media) { notice('재생할 수 없는 방송입니다'); return; }
       current.chatId = d.chatChannelId;
       openChat(current.chatId);
       $('ptitle').textContent = d.liveTitle;
@@ -625,9 +701,9 @@
   // 주소가 만료됐거나 방송이 끝났을 수 있으므로 방송 정보부터 다시 받는다.
   function retry(reason) {
     destroy();
-    if (retries >= 5) { $('pmsg').textContent = '재생할 수 없습니다 (' + reason + ')'; return; }
+    if (retries >= 5) { notice('재생할 수 없습니다 (' + reason + ')'); return; }
     retries++;
-    $('pmsg').textContent = '다시 연결하는 중... (' + retries + '/5)';
+    notice('다시 연결하는 중... (' + retries + '/5)');
     retryTimer = setTimeout(start, 2000);
   }
 
@@ -646,9 +722,27 @@
     play();
   }
 
+  // 24x24 선 아이콘
+  const ICONS = {
+    play: 'M7 4l13 8-13 8z', pause: 'M8 5v14M16 5v14', restart: 'M4 5v5h5M4.6 10a8 8 0 1 1-.6 4',
+    star: 'M12 3l2.7 5.7 6.3.8-4.6 4.3 1.2 6.2-5.6-3-5.6 3 1.2-6.2L3 9.5l6.3-.8z',
+    quality: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5', live: 'M5 5l9 7-9 7zM19 5v14',
+    chat: 'M4 5h16v11h-9l-5 4v-4H4z', history: 'M12 7v5l3.5 2M4 5v4h4M4.3 9A8.2 8.2 0 1 1 4 13'
+  };
+  function button(b, focused) {
+    const d = el('btn' + (focused ? ' focus' : ''));
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = d.appendChild(document.createElementNS(ns, 'svg'));
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const icon = b.icon === 'play' && !video.paused ? 'pause' : b.icon;
+    svg.appendChild(document.createElementNS(ns, 'path')).setAttribute('d', ICONS[icon]);
+    if (b.icon === 'star' && isFav(current.id)) { svg.style.fill = 'currentColor'; }
+    d.appendChild(document.createElement('span')).textContent = b.label();
+    return d;
+  }
   function paintBar() {
     $('btns').textContent = '';
-    buttons().forEach((b, i) => $('btns').appendChild(el('btn' + (i === btn && !onSeek ? ' focus' : ''), b.label())));
+    buttons().forEach((b, i) => $('btns').appendChild(button(b, i === btn && !onSeek)));
     $('seek').className = onSeek ? 'focus' : '';
     paintTime();
   }
@@ -709,7 +803,7 @@
     if (current) { showBar(); } // '지난 방송'을 누르면 플레이어가 닫힌다
   }
 
-  video.addEventListener('playing', () => { retries = 0; $('pmsg').textContent = ''; if (barOpen) { paintBar(); } });
+  video.addEventListener('playing', () => { retries = 0; notice(''); if (barOpen) { paintBar(); } });
   video.addEventListener('timeupdate', () => {
     if (!current || !current.vod || !hls || video.seeking || !video.currentTime) { return; }
     lastTime = video.currentTime;
@@ -717,8 +811,8 @@
   });
   // TV를 그냥 꺼도 이어볼 수 있도록 주기적으로 저장한다.
   setInterval(() => { if (current && current.vod && !video.paused) { savePosition(); } }, 15000);
-  video.addEventListener('ended', () => { if (current && current.vod) { $('pmsg').textContent = '영상이 끝났습니다'; showBar(); } });
-  video.addEventListener('waiting', () => { if (hls) { $('pmsg').textContent = '버퍼링...'; } });
+  video.addEventListener('ended', () => { if (current && current.vod) { notice('영상이 끝났습니다'); showBar(); } });
+  video.addEventListener('waiting', () => { if (hls) { notice('버퍼링...'); } });
   video.addEventListener('pause', () => { if (barOpen) { paintBar(); } });
 
   // ---------- 리모컨 ----------
@@ -740,8 +834,19 @@
   $('chat').appendChild(el('')).id = 'lines';
   layoutChat();
   hideBar();
-  $('msg').textContent = '시작하는 중...';
-  waitService(20).then(() => openTab(0), () => {
-    openTab(0); // 실패하면 목록 화면이 오류와 재시도 방법을 보여준다.
-  });
+  const tick = () => {
+    const d = new Date();
+    $('clock').textContent = d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+  };
+  tick();
+  setInterval(tick, 10000);
+  // 글꼴은 나중에 불러온다. 실패해도 TV 기본 글꼴로 보인다.
+  const font = document.createElement('link');
+  font.rel = 'stylesheet';
+  font.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css';
+  document.head.appendChild(font);
+
+  // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
+  const open = () => { openTab(0); $('splash').className = 'off'; };
+  Promise.all([waitService(20).catch(() => {}), wait(900)]).then(open);
 }());

@@ -1,43 +1,110 @@
-/* Chromium 76 대상: aspect-ratio, flex gap, inset은 쓰지 않는다. */
+/* Chromium 76 대상: aspect-ratio, flex gap, inset은 쓰지 않는다.
+   TV 성능을 위해 움직임은 transform과 opacity만 쓰고 blur 필터는 쓰지 않는다. */
+:root{--ink:#0f0e17;--panel:#1b1a27;--line:#34324a;--text:#f6f4fb;--dim:#aaa6bf;--mint:#7df0c8;--live:#f23d5e;--gold:#ffcf7a}
 *{box-sizing:border-box}
-html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#101214;color:#f2f4f5;font-family:sans-serif}
-#top{height:130px;padding:0 60px;display:flex;align-items:center}
-#logo{font-size:46px;font-weight:bold;color:#00e68a;margin-right:50px}
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:var(--ink);color:var(--text);font-family:Pretendard,"SamsungOneKorean","Malgun Gothic",sans-serif;letter-spacing:-.01em}
+.face{flex:none;border-radius:50%;background:var(--line) center/cover no-repeat}
+
+/* 배경: 선택한 방송 */
+#browse,#back,#shade{position:absolute;left:0;top:0;width:1920px;height:1080px}
+.shot{position:absolute;right:0;top:0;width:1280px;height:720px;background:center/cover no-repeat;opacity:0;transition:opacity .5s}
+.shot.on{opacity:.85}
+.deep .shot.on{opacity:.16}
+#shade{background:linear-gradient(90deg,var(--ink) 34%,rgba(15,14,23,.72) 52%,rgba(15,14,23,0) 82%),linear-gradient(0deg,var(--ink) 36%,rgba(15,14,23,.55) 54%,rgba(15,14,23,0) 76%),linear-gradient(180deg,rgba(15,14,23,.94) 4%,rgba(15,14,23,.7) 9%,rgba(15,14,23,0) 19%)}
+
+/* 상단 */
+#top{position:absolute;left:0;top:0;width:1920px;height:124px;padding:0 80px;display:flex;align-items:center}
+#logo{margin-right:56px}
 #tabs{display:flex}
-.tab{font-size:30px;padding:12px 32px;margin-right:12px;border-radius:40px;color:#aab2b8;border:4px solid transparent}
-.tab.on{color:#fff;background:#2a3036}
-#sub{margin-left:30px;font-size:30px;color:#00e68a;white-space:nowrap}
-#q{display:none;margin-left:24px;width:620px;height:64px;font-size:28px;padding:0 24px;color:#fff;background:#1d2226;border:4px solid #3a434a;border-radius:12px;outline:none}
-#view{height:950px;overflow:hidden}
-#grid{padding:10px 60px 60px;display:grid;grid-template-columns:repeat(4,426px);grid-gap:28px 32px;transition:transform .15s}
-.card{border:5px solid transparent;border-radius:14px;padding:6px;height:356px;overflow:hidden}
-.thumb{position:relative;width:404px;height:227px;border-radius:8px;background:#22282d center/cover no-repeat}
-.badge{position:absolute;left:10px;top:10px;font-size:20px;padding:4px 10px;border-radius:6px;background:rgba(0,0,0,.75)}
-.badge.live{background:#e0264b}
+.tab{font-size:30px;font-weight:600;padding:12px 28px;margin-right:6px;border-radius:36px;color:var(--dim)}
+.tab.on{color:var(--text)}
+.tab.on:after{content:"";display:block;width:24px;height:4px;margin:6px auto -10px;border-radius:2px;background:var(--mint)}
+.tab.focus{background:var(--text);color:var(--ink)}
+.tab.focus:after{background:var(--ink)}
+#sub{margin-left:22px;font-size:28px;font-weight:600;color:var(--mint);white-space:nowrap}
+#q{display:none;margin-left:22px;width:560px;height:64px;font:500 28px Pretendard,sans-serif;padding:0 30px;color:var(--text);background:rgba(52,50,74,.75);border:3px solid transparent;border-radius:32px;outline:none}
+#q::placeholder{color:var(--dim)}
+#q:focus{border-color:var(--text)}
+#clock{margin-left:auto;font-size:30px;font-weight:600;font-variant-numeric:tabular-nums}
+
+/* 대표 화면과 목록 */
+#view{position:absolute;left:0;top:124px;width:1920px;height:956px;overflow:hidden}
+#page{transition:transform .28s cubic-bezier(.2,.7,.2,1)}
+#hero{height:386px;padding:34px 80px 0;transition:opacity .25s}
+.deep #hero{opacity:0}
+#hero.none{visibility:hidden}
+#hbadge{display:inline-block;font-size:24px;font-weight:700;padding:7px 16px;border-radius:8px;background:var(--panel)}
+#hbadge.live{background:var(--live)}
+#htitle{width:1000px;margin:20px 0 22px;font-size:58px;font-weight:800;line-height:1.22;letter-spacing:-.03em;max-height:142px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:keep-all;overflow-wrap:anywhere}
+#hmeta{display:flex;align-items:center;font-size:28px}
+#hface{width:56px;height:56px;margin-right:18px}
+#hname{font-weight:700;margin-right:18px}
+#hsub{color:var(--dim)}
+#grid{padding:0 80px;display:grid;grid-template-columns:repeat(4,416px);grid-gap:30px 32px}
+.card,.skel{height:348px}
+.thumb{position:relative;width:416px;height:234px;border-radius:16px;overflow:hidden;background:var(--panel) center/cover no-repeat;transition:transform .2s,box-shadow .2s}
+.card.focus .thumb{transform:scale(1.05);box-shadow:0 0 0 5px var(--text),0 18px 40px rgba(0,0,0,.6)}
+.card .big{position:absolute;left:143px;top:52px;width:130px;height:130px;opacity:.75}
+.lock{position:absolute;left:0;top:78px;width:416px;text-align:center;font-size:54px;font-weight:800;color:var(--dim)}
+.badge{position:absolute;left:12px;bottom:12px;font-size:20px;font-weight:700;padding:5px 11px;border-radius:7px;background:rgba(15,14,23,.85)}
+.badge.live{background:var(--live)}
+.seen{position:absolute;left:0;bottom:0;height:6px;background:var(--mint)}
+.meta{display:flex;align-items:center;margin-top:18px}
+.meta .face{width:52px;height:52px;margin-right:14px}
+.words{flex:1;min-width:0}
 .t,.c{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t{font-size:26px;margin-top:12px}
-.c{font-size:22px;color:#a3adb4;margin-top:6px}
-.focus{border-color:#00e68a!important;background:#20272c}
-#msg{position:absolute;left:0;top:480px;width:1920px;text-align:center;font-size:32px;color:#a3adb4;pointer-events:none;white-space:pre-line}
+.t{font-size:26px;font-weight:600;line-height:1.35;color:#dedbe9}
+.c{font-size:22px;line-height:1.4;color:var(--dim)}
+.c.fav:after{content:" ★";color:var(--gold)}
+.card.focus .t{color:#fff}
+.skel .thumb{animation:breathe 1.4s infinite alternate}
+.skel:after{content:"";display:block;width:270px;height:22px;margin-top:26px;border-radius:8px;background:var(--panel)}
+@keyframes breathe{from{opacity:1}to{opacity:.45}}
+#msg{position:absolute;left:0;top:500px;width:1920px;text-align:center;font-size:34px;font-weight:600;line-height:1.6;color:var(--dim);pointer-events:none;white-space:pre-line}
+#msg.toast{top:auto;bottom:70px}
+#msg.toast span{padding:18px 34px;border-radius:40px;background:var(--text);color:var(--ink)}
+
+/* 플레이어 */
 #player{display:none;position:absolute;left:0;top:0;width:1920px;height:1080px;background:#000}
 #video{width:1920px;height:1080px}
-#chat{display:none;position:absolute;right:0;top:0;width:440px;height:1080px;overflow:hidden;padding:20px;font-size:25px;line-height:1.45;word-break:break-all}
-#chat .line{margin-top:9px}
-#chat .n{font-weight:bold;margin-right:10px}
-#chat img{height:38px;vertical-align:middle}
-#chat .gift{padding:8px 12px;border-radius:8px;background:#4a3a10}
-#lines{position:absolute;left:20px;right:20px;bottom:20px}
-.side #chat{display:block;background:#15181b}
-.side #video,.side #pmsg,.side #bar{width:1480px}
-.over #chat{display:block;top:300px;height:560px;right:20px;border-radius:14px;background:rgba(0,0,0,.45);text-shadow:0 0 4px #000}
-#pmsg{position:absolute;left:0;top:480px;width:1920px;text-align:center;font-size:36px;text-shadow:0 0 8px #000}
-#bar{position:absolute;left:0;bottom:0;width:1920px;padding:110px 70px 50px;background:linear-gradient(transparent,rgba(0,0,0,.92))}
-#ptitle{font-size:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#pinfo{font-size:26px;color:#c3cbd0;margin:12px 0 26px}
-#seek{display:none;align-items:center;height:52px;margin-bottom:20px;padding:0 16px;border:4px solid transparent;border-radius:12px}
+#pmsg{position:absolute;left:0;top:500px;width:1920px;text-align:center;font-size:32px;font-weight:600;text-shadow:0 0 12px #000}
+#pmsg.busy:before{content:"";display:block;width:64px;height:64px;margin:-50px auto 26px;border-radius:50%;border:6px solid rgba(255,255,255,.22);border-top-color:var(--mint);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#bar{position:absolute;left:0;bottom:0;width:1920px;padding:190px 80px 60px;background:linear-gradient(transparent,rgba(9,8,15,.78) 45%,rgba(9,8,15,.96));animation:rise .22s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+#phead{display:flex;align-items:center;margin-bottom:30px}
+#pface{width:84px;height:84px;margin-right:24px}
+#ptext{flex:1;min-width:0}
+#ptitle{font-size:42px;font-weight:800;letter-spacing:-.02em;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pinfo{font-size:26px;color:#cbc7dc;margin-top:4px}
+#seek{display:none;align-items:center;height:56px;margin-bottom:22px}
 .vod #seek{display:flex}
-#track{flex:1;height:10px;border-radius:5px;background:#59636b;overflow:hidden}
-#fill{height:10px;width:0;background:#00e68a}
-#time{margin-left:24px;font-size:26px}
+#track{position:relative;flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.26)}
+#fill{position:relative;height:8px;width:0;border-radius:4px;background:var(--mint)}
+#fill:after{content:"";position:absolute;right:-9px;top:-5px;width:18px;height:18px;border-radius:50%;background:var(--mint)}
+#seek.focus #track,#seek.focus #fill{height:12px;border-radius:6px}
+#seek.focus #fill:after{right:-17px;top:-11px;width:34px;height:34px;background:var(--text)}
+#time{margin-left:32px;font-size:27px;font-weight:600;font-variant-numeric:tabular-nums}
 #btns{display:flex}
-.btn{font-size:28px;padding:14px 24px;margin-right:12px;white-space:nowrap;border-radius:12px;background:#2a3036;border:4px solid transparent}
+.btn{display:flex;align-items:center;height:68px;font-size:26px;font-weight:600;padding:0 24px 0 20px;margin-right:12px;border-radius:34px;white-space:nowrap;background:rgba(255,255,255,.13)}
+.btn svg{width:30px;height:30px;margin-right:11px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.btn.focus{background:var(--text);color:var(--ink)}
+
+/* 채팅 */
+#chat{display:none;position:absolute;right:0;top:0;width:440px;height:1080px;overflow:hidden;font-size:25px;line-height:1.45;word-break:break-all}
+#lines{position:absolute;left:26px;right:26px;bottom:30px}
+#chat .line{margin-top:12px}
+#chat .n{font-weight:700;margin-right:10px}
+#chat img{height:38px;vertical-align:middle}
+#chat .gift{padding:12px 16px;border-radius:14px;background:#4b3818;color:#fff3d9}
+.side #chat{display:block;background:#15141f}
+.side #chat:before{content:"";position:absolute;z-index:1;left:0;top:0;width:440px;height:110px;background:linear-gradient(#15141f,rgba(21,20,31,0))}
+.side #video,.side #pmsg,.side #bar{width:1480px}
+.side #bar{padding-left:56px;padding-right:56px}
+.over #chat{display:block;top:250px;height:580px;right:40px;border-radius:22px;background:rgba(15,14,23,.62)}
+
+/* 옛날 TV가 켜지는 시작 화면 */
+#splash{position:absolute;left:0;top:0;width:1920px;height:1080px;background:#08070d;transition:opacity .4s}
+#splash.off{opacity:0;pointer-events:none}
+#tube{position:absolute;left:660px;top:370px;width:600px;height:340px;border-radius:46px;background:radial-gradient(#2b4b4a,#14202a 75%);text-align:center;line-height:340px;font-size:130px;letter-spacing:.04em;color:var(--mint);animation:power .7s cubic-bezier(.3,.8,.3,1) both}
+@keyframes power{0%{transform:scale(.02,.008);background-color:#fff}35%{transform:scale(1,.012)}100%{transform:none}}

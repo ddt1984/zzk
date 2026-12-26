@@ -8,13 +8,26 @@
 </head>
 <body>
 <div id="browse">
+  <div id="back"><div class="shot"></div><div class="shot"></div><div id="shade"></div></div>
+  <div id="view"><div id="page">
+    <div id="hero">
+      <div id="hbadge"></div>
+      <div id="htitle"></div>
+      <div id="hmeta"><div class="face" id="hface"></div><div id="hname"></div><div id="hsub"></div></div>
+    </div>
+    <div id="grid"></div>
+  </div></div>
   <div id="top">
-    <div id="logo">ZZK</div>
+    <svg id="logo" viewBox="0 0 150 64" width="150" height="64" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M22 5l12 13L46 5"/><rect x="4" y="18" width="60" height="42" rx="11"/>
+      <path d="M22 31h22L22 48h22" stroke="#7df0c8"/>
+      <path d="M80 27h20L80 52h20M112 27v25M130 27l-17 14 17 11"/>
+    </svg>
     <div id="tabs"></div>
     <div id="sub"></div>
     <input id="q" type="text" placeholder="방송 또는 채널 검색" autocomplete="off">
+    <div id="clock"></div>
   </div>
-  <div id="view"><div id="grid"></div></div>
   <div id="msg"></div>
 </div>
 <div id="player">
@@ -22,12 +35,12 @@
   <div id="chat"></div>
   <div id="pmsg"></div>
   <div id="bar">
-    <div id="ptitle"></div>
-    <div id="pinfo"></div>
+    <div id="phead"><div class="face" id="pface"></div><div id="ptext"><div id="ptitle"></div><div id="pinfo"></div></div></div>
     <div id="seek"><div id="track"><div id="fill"></div></div><div id="time"></div></div>
     <div id="btns"></div>
   </div>
 </div>
+<div id="splash"><div id="tube"><b>ZZK</b></div></div>
 <script src="lib/hls.min.js"></script>
 <script src="main.js"></script>
 </body>
