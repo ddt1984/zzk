@@ -3,6 +3,9 @@
 'use strict';
 var https = require('https');
 
+// 구형 Node는 요청마다 새로 연결하므로 연결을 재사용해 응답을 앞당긴다.
+var agent = new https.Agent({ keepAlive: true, maxSockets: 6 });
+
 var HOST = 'api.chzzk.naver.com';
 var CHAT_HOST = 'comm-api.game.naver.com';
 var CHAT_TOKEN = /^\/nng_main\/v1\/chats\/access-token\?channelId=[A-Za-z0-9_-]+&chatType=STREAMING$/;
@@ -36,14 +39,22 @@ function handle(req, res) {
     send(404, '{"error":"not allowed"}');
     return;
   }
-  var up = https.get({ hostname: isChat ? CHAT_HOST : HOST, path: req.url, headers: { 'User-Agent': UA } }, function (r) {
-    var chunks = [];
-    r.on('data', function (c) { chunks.push(c); });
-    r.on('end', function () { send(r.statusCode, Buffer.concat(chunks)); });
-    r.on('aborted', function () { send(502, '{"error":"aborted"}'); });
-  });
-  up.setTimeout(8000, function () { up.abort(); });
-  up.on('error', function (e) { send(502, JSON.stringify({ error: String(e.message) })); });
+  function request(reuse) {
+    var up = https.get({ hostname: isChat ? CHAT_HOST : HOST, path: req.url, agent: reuse ? agent : false, headers: { 'User-Agent': UA } }, function (r) {
+      var chunks = [];
+      r.on('data', function (c) { chunks.push(c); });
+      r.on('end', function () { send(r.statusCode, Buffer.concat(chunks)); });
+      r.on('aborted', function () { send(502, '{"error":"aborted"}'); });
+    });
+    var late = false;
+    up.setTimeout(8000, function () { late = true; up.abort(); });
+    up.on('error', function (e) {
+      // 재사용하려던 연결이 이미 끊겼으면 새 연결로 한 번만 다시 요청한다.
+      if (reuse && !late && !done) { request(false); return; }
+      send(502, JSON.stringify({ error: String(e.message) }));
+    });
+  }
+  request(true);
 }
 
 module.exports.handle = handle;

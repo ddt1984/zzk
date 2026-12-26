@@ -56,7 +56,7 @@
   function liveItem(live, channel) {
     return {
       id: channel.channelId, name: channel.channelName, image: channel.channelImageUrl,
-      title: live.liveTitle, thumb: (live.liveImageUrl || '').replace('{type}', '480') || live.defaultThumbnailImageUrl,
+      title: live.liveTitle, thumb: (live.liveImageUrl || '').replace('{type}', '270') || live.defaultThumbnailImageUrl,
       wide: (live.liveImageUrl || '').replace('{type}', '720') || live.defaultThumbnailImageUrl,
       viewers: live.concurrentUserCount, category: live.liveCategoryValue, live: true,
       adult: live.adult, blocked: live.tvAppViewingPolicyType && live.tvAppViewingPolicyType !== 'ALLOWED'
@@ -99,6 +99,8 @@
   }
 
   function setImage(node, url) {
+    // 프로필 원본은 수 MB인 경우도 있어 작은 크기로 받는다.
+    if (url && node.classList.contains('face') && /^https:\/\/nng-phinf\.pstatic\.net\/[^?]+$/.test(url)) { url += '?type=f120_120_na'; }
     node.style.backgroundImage = url ? 'url("' + String(url).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
   }
   function badgeOf(it) {
@@ -209,7 +211,23 @@
     $('page').style.transform = 'translateY(' + -row * ROW_HEIGHT + 'px)';
     if ((row > 0) !== deep) { deep = row > 0; $('browse').className = deep ? 'deep' : ''; }
     paintHero();
-    if (next && !loading && focus >= items.length - COLS * 3) { more(); }
+    loadAhead();
+  }
+
+  // 다음 목록은 미리 받아 두고, 카드는 리모컨을 쉬는 틈에 한 장씩 만든다.
+  // 한꺼번에 만들면 TV에서 이동이 멈춘다.
+  let pending = [];
+  let feedTimer = null;
+  let lastKey = 0;
+  function loadAhead() {
+    if (next && !loading && !pending.length && focus >= items.length - COLS * 6) { more(); }
+  }
+  function feed() {
+    clearTimeout(feedTimer);
+    if (!pending.length) { loadAhead(); return; }
+    const near = focus >= items.length - COLS * 2; // 곧 보일 줄이면 기다리지 않는다
+    if (near || Date.now() - lastKey > 900) { append(pending.splice(0, near ? 2 : 1)); }
+    feedTimer = setTimeout(feed, 40);
   }
 
   function more() {
@@ -220,7 +238,8 @@
       if (my !== request) { return; }
       loading = false;
       next = r.next;
-      if (!items.length) { $('grid').textContent = ''; }
+      if (items.length) { pending = r.list; feed(); return; }
+      $('grid').textContent = '';
       append(r.list);
       say(items.length ? '' : r.empty);
       if (focusFirst && items.length) { focus = 0; }
@@ -238,6 +257,8 @@
   function reset(loader) {
     request++;
     loading = false;
+    clearTimeout(feedTimer);
+    pending = [];
     items = [];
     focus = -1;
     next = loader;
@@ -288,7 +309,7 @@
     }));
   }
   function openChannel(ch) {
-    saved = { items: items, focus: focus, next: next };
+    saved = { items: items.concat(pending), focus: focus, next: next };
     $('sub').textContent = ch.name + ' · 지난 방송';
     $('q').style.display = 'none';
     focusFirst = true;
@@ -300,10 +321,13 @@
     $('sub').textContent = '';
     $('q').style.display = TABS[tab][0] === 'search' ? 'block' : 'none';
     reset(null);
-    append(s.items);
+    const ready = (Math.floor(Math.max(s.focus, 0) / COLS) + 3) * COLS;
+    append(s.items.slice(0, ready));
+    pending = s.items.slice(ready);
     next = s.next;
     focus = s.focus;
     paint();
+    feed();
   }
 
   function openTab(i) {
@@ -572,7 +596,7 @@
     lastTime = it.vod ? savedPosition(it.vod) : 0;
     layoutChat();
     $('player').style.display = 'block';
-    $('browse').style.display = 'none';
+    $('browse').style.visibility = 'hidden'; // display를 끄면 돌아올 때 목록 배치를 모두 다시 계산한다
     if (it.vod) { openReplayChat(it.vod); }
     setImage($('pface'), it.image);
     $('ptitle').textContent = it.title;
@@ -595,7 +619,7 @@
     closeChat();
     current = null;
     $('player').style.display = 'none';
-    $('browse').style.display = 'block';
+    $('browse').style.visibility = '';
     if (TABS[tab][0] === 'fav' && !saved && !stay) { openTab(tab); return; }
     // 이어보기 위치와 즐겨찾기 표시를 새로 그린다.
     if (items[focus]) { $('grid').replaceChild(card(items[focus]), $('grid').children[focus]); }
@@ -743,20 +767,33 @@
     quality: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5', live: 'M5 5l9 7-9 7zM19 5v14',
     chat: 'M4 5h16v11h-9l-5 4v-4H4z', history: 'M12 7v5l3.5 2M4 5v4h4M4.3 9A8.2 8.2 0 1 1 4 13'
   };
-  function button(b, focused) {
-    const d = el('btn' + (focused ? ' focus' : ''));
+  function button() {
+    const d = el('btn');
     const ns = 'http://www.w3.org/2000/svg';
     const svg = d.appendChild(document.createElementNS(ns, 'svg'));
     svg.setAttribute('viewBox', '0 0 24 24');
-    const icon = b.icon === 'play' && !video.paused ? 'pause' : b.icon;
-    svg.appendChild(document.createElementNS(ns, 'path')).setAttribute('d', ICONS[icon]);
-    if (b.icon === 'star' && isFav(current.id)) { svg.style.fill = 'currentColor'; }
-    d.appendChild(document.createElement('span')).textContent = b.label();
+    svg.appendChild(document.createElementNS(ns, 'path'));
+    d.appendChild(document.createElement('span'));
     return d;
   }
+  let barButtons = null;
+  // 버튼은 한 번만 만들고 달라진 것만 바꾼다.
   function paintBar() {
-    $('btns').textContent = '';
-    buttons().forEach((b, i) => $('btns').appendChild(button(b, i === btn && !onSeek)));
+    if (barButtons !== buttons()) {
+      barButtons = buttons();
+      $('btns').textContent = '';
+      barButtons.forEach(() => $('btns').appendChild(button()));
+    }
+    barButtons.forEach((b, i) => {
+      const d = $('btns').children[i];
+      const state = [i === btn && !onSeek, b.icon === 'play' && !video.paused ? 'pause' : b.icon, b.icon === 'star' && isFav(current.id), b.label()];
+      if (d.zzk === state.join()) { return; }
+      d.zzk = state.join();
+      d.className = 'btn' + (state[0] ? ' focus' : '');
+      d.firstChild.firstChild.setAttribute('d', ICONS[state[1]]);
+      d.firstChild.style.fill = state[2] ? 'currentColor' : '';
+      d.lastChild.textContent = state[3];
+    });
     $('seek').className = onSeek ? 'focus' : '';
     paintTime();
   }
@@ -843,7 +880,7 @@
     const k = KEYS[e.keyCode];
     if (!k) { return; }
     e.preventDefault();
-    if (current) { playerKey(k); } else { browseKey(k); }
+    if (current) { playerKey(k); } else { lastKey = Date.now(); browseKey(k); }
   });
 
   TABS.forEach((t) => $('tabs').appendChild(el('tab', t[1])));
@@ -858,7 +895,7 @@
 
   // 첫 목록이 준비될 때까지 노이즈(main.html)를 보여준다.
   const splash = $('splash');
-  const minimum = new Promise((r) => { skipIntro = r; setTimeout(r, 1800); }); // 아무 버튼이나 누르면 줄인다
+  const minimum = new Promise((r) => { skipIntro = r; setTimeout(r, 900); }); // 아무 버튼이나 누르면 줄인다
   // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
   const listed = waitService(20).catch(() => {}).then(() => {
     openTab(0);
