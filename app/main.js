@@ -354,12 +354,18 @@
     if (word) { reset(search(word)); }
   }
 
+  // TizenBrew가 연 화면에서는 종료 기능을 못 쓸 수 있다. 그때는 TizenBrew 첫 화면으로 돌아간다.
+  function leaveApp() {
+    try { tizen.application.getCurrentApplication().exit(); } catch (e) { history.back(); return; }
+    setTimeout(() => history.back(), 1000); // 종료되지 않고 남아 있을 때
+  }
+
   function browseKey(k) {
     if (k === 'back') {
       if (saved) { leaveChannel(); return; }
       if (focus >= 0) { focus = -1; paint(); return; }
       if (tab !== 0) { openTab(0); return; }
-      if (window.tizen) { tizen.application.getCurrentApplication().exit(); }
+      leaveApp();
       return;
     }
     if (focus < 0) {
