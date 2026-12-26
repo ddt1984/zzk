@@ -849,8 +849,9 @@
   document.head.appendChild(font);
 
   // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
+  $('age').textContent = new Date().getFullYear() - 2020; // 2020년형 TV
   // 시작 화면은 아무 버튼이나 누르면 건너뛴다.
-  const intro = new Promise((r) => { skipIntro = r; setTimeout(r, 5000); });
+  const intro = new Promise((r) => { skipIntro = r; setTimeout(r, 6000); });
   const open = () => { skipIntro = null; openTab(0); $('splash').className = 'off'; };
   Promise.all([waitService(20).catch(() => {}), intro]).then(open);
 }());
