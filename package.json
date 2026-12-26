@@ -1,0 +1,11 @@
+{
+  "name": "zzk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal Chzzk playback probe for Tizen 6.0 TV",
+  "packageType": "app",
+  "appName": "ZZK",
+  "appPath": "probe/index.html",
+  "serviceFile": "probe/service/service.js",
+  "keys": []
+}
