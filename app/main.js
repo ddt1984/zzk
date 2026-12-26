@@ -4,6 +4,7 @@
   const SERVICE = 'http://127.0.0.1:8788';
   const COLS = 4;
   const PAGE = 20;
+  const COL_WIDTH = 448; // 카드 416 + 간격 32
   const ROW_HEIGHT = 378; // 카드 348 + 간격 30
   const TABS = [['popular', '인기'], ['fav', '즐겨찾기'], ['search', '검색']];
   const QUALITIES = [0, 1080, 720, 480]; // 0 = 자동
@@ -135,8 +136,9 @@
   let shotUrl = '';
   function paintHero() {
     const it = items[Math.max(focus, 0)];
-    $('hero').className = it ? '' : 'none';
     clearTimeout(shotTimer);
+    if (focus >= COLS) { return; } // 대표 화면이 가려져 있다
+    $('hero').className = it ? '' : 'none';
     if (!it) { showShot(''); return; }
     $('hbadge').className = isLive(it) ? 'live' : '';
     $('hbadge').textContent = isLive(it) && it.viewers !== undefined ? 'LIVE  ' + count(it.viewers) + '명 시청 중' : badgeOf(it);
@@ -144,7 +146,7 @@
     $('hname').textContent = it.name;
     $('hsub').textContent = it.sub || it.category || '';
     setImage($('hface'), it.image);
-    shotTimer = setTimeout(() => showShot(it.adult ? '' : it.wide || ''), 220);
+    shotTimer = setTimeout(() => showShot(it.adult ? '' : it.wide || ''), 350);
   }
   function showShot(url) {
     if (url === shotUrl) { return; }
@@ -183,19 +185,31 @@
     });
   }
 
+  let paintedTab = '';
+  let focusedCard = null;
+  let deep = false;
   function paint() {
-    Array.from($('tabs').children).forEach((t, i) => {
-      t.className = 'tab' + (i === tab ? ' on' : '') + (i === tab && focus < 0 ? ' focus' : '');
-    });
-    const old = $('grid').querySelector('.focus');
-    if (old) { old.classList.remove('focus'); }
-    if (focus >= 0 && $('grid').children[focus]) { $('grid').children[focus].classList.add('focus'); }
+    // 달라진 것만 바꿔 다시 그리는 양을 줄인다.
+    const tabState = tab + (focus < 0 ? 'f' : '');
+    if (tabState !== paintedTab) {
+      paintedTab = tabState;
+      Array.from($('tabs').children).forEach((t, i) => {
+        t.className = 'tab' + (i === tab ? ' on' : '') + (i === tab && focus < 0 ? ' focus' : '');
+      });
+    }
+    if (focusedCard) { focusedCard.classList.remove('focus'); }
+    focusedCard = focus >= 0 ? $('grid').children[focus] || null : null;
+    if (focusedCard) {
+      focusedCard.classList.add('focus');
+      $('ring').style.transform = 'translateX(' + focus % COLS * COL_WIDTH + 'px)';
+    }
+    $('ring').className = focusedCard ? '' : 'none';
     const row = Math.max(0, Math.floor(focus / COLS));
     // 선택한 줄은 항상 같은 높이에 있고, 아래로 가면 대표 화면이 위로 밀려난다.
     $('page').style.transform = 'translateY(' + -row * ROW_HEIGHT + 'px)';
-    $('browse').className = row ? 'deep' : '';
+    if ((row > 0) !== deep) { deep = row > 0; $('browse').className = deep ? 'deep' : ''; }
     paintHero();
-    if (next && !loading && focus >= items.length - COLS * 2) { more(); }
+    if (next && !loading && focus >= items.length - COLS * 3) { more(); }
   }
 
   function more() {
@@ -836,22 +850,44 @@
   $('chat').appendChild(el('')).id = 'lines';
   layoutChat();
   hideBar();
-  const tick = () => {
-    const d = new Date();
-    $('clock').textContent = d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
-  };
-  tick();
-  setInterval(tick, 10000);
   // 글꼴은 나중에 불러온다. 실패해도 TV 기본 글꼴로 보인다.
   const font = document.createElement('link');
   font.rel = 'stylesheet';
   font.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css';
   document.head.appendChild(font);
 
+  // 첫 목록이 준비될 때까지 노이즈를 보여준다. 작게 그려 늘리므로 TV에서도 가볍다.
+  const splash = $('splash');
+  const ctx = splash.getContext('2d');
+  const noise = ctx.createImageData(splash.width, splash.height);
+  const dots = new Uint32Array(noise.data.buffer);
+  let frame = 0;
+  const drawNoise = () => {
+    frame++;
+    const band = (frame * 7) % (splash.height + 60) - 60; // 천천히 내려오는 밝은 띠
+    for (let y = 0, i = 0; y < splash.height; y++) {
+      const base = (y > band && y < band + 40 ? 50 : 14) + (y % 2 ? 0 : 12);
+      const tear = Math.random() < 0.03 ? 70 : 0;
+      for (let x = 0; x < splash.width; x++, i++) {
+        const v = base + tear + (Math.random() * 130 | 0);
+        dots[i] = 0xff000000 | v << 16 | v << 8 | v;
+      }
+    }
+    ctx.putImageData(noise, 0, 0);
+  };
+  drawNoise();
+  const noiseTimer = setInterval(drawNoise, 50);
+  const minimum = new Promise((r) => { skipIntro = r; setTimeout(r, 1800); }); // 아무 버튼이나 누르면 줄인다
   // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
-  $('age').textContent = new Date().getFullYear() - 2020; // 2020년형 TV
-  // 시작 화면은 아무 버튼이나 누르면 건너뛴다.
-  const intro = new Promise((r) => { skipIntro = r; setTimeout(r, 6000); });
-  const open = () => { skipIntro = null; openTab(0); $('splash').className = 'off'; };
-  Promise.all([waitService(20).catch(() => {}), intro]).then(open);
+  const listed = waitService(20).catch(() => {}).then(() => {
+    openTab(0);
+    const limit = Date.now() + 6000;
+    const check = () => (items.length || $('msg').textContent || Date.now() > limit ? null : wait(100).then(check));
+    return check();
+  });
+  Promise.all([listed, minimum]).then(() => {
+    skipIntro = null;
+    splash.className = 'off';
+    setTimeout(() => { clearInterval(noiseTimer); splash.style.display = 'none'; }, 400);
+  });
 }());
