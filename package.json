@@ -1,8 +1,8 @@
 {
   "name": "zzk",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
-  "description": "Tizen 6.0 TV에서 보는 개인용 치지직 뷰어",
+  "description": "Tizen 5.5 TV에서 보는 개인용 치지직 뷰어",
   "packageType": "app",
   "appName": "ZZK",
   "appPath": "app/index.html",

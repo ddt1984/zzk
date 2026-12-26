@@ -1,4 +1,4 @@
-// 빌드 없이 Chromium 76에서 실행된다. ?. 와 ?? 는 쓰지 않는다.
+// 빌드 없이 Chromium 69에서 실행된다. ?. 와 ?? 는 쓰지 않는다.
 (function () {
   'use strict';
   const SERVICE = 'http://127.0.0.1:8788';

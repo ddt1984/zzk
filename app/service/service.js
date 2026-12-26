@@ -17,7 +17,7 @@ var ALLOWED = [
   /^\/service\/v1\/videos\/\d+\/chats\?playerMessageTime=\d+$/,
   /^\/service\/v2\/channels\/[0-9a-f]{32}\/live-detail$/
 ];
-var UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36';
+var UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) 69.0.3497.106.1/5.5 TV Safari/537.36';
 var server = null;
 
 function handle(req, res) {
