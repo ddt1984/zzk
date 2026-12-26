@@ -65,7 +65,7 @@
   function videoItem(v) {
     return {
       id: v.channel.channelId, name: v.channel.channelName, image: v.channel.channelImageUrl, vod: v.videoNo,
-      title: v.videoTitle, thumb: v.thumbnailImageUrl, wide: v.thumbnailImageUrl, duration: v.duration, badge: clock(v.duration),
+      title: v.videoTitle, thumb: (v.thumbnailImageUrl || '').replace(/^(https:\/\/video-phinf\.pstatic\.net\/[^?]+)$/, '$1?type=w480'), wide: v.thumbnailImageUrl, duration: v.duration, badge: clock(v.duration),
       sub: [(v.publishDate || '').slice(0, 10), v.videoCategoryValue].filter(Boolean).join(' · '),
       adult: v.adult, blocked: v.tvAppViewingPolicyType && v.tvAppViewingPolicyType !== 'ALLOWED'
     };
@@ -567,17 +567,26 @@
   let onSeek = false; // 다시보기에서 탐색 막대가 선택된 상태
   let seekTo = null; // 이동할 위치(초). 연속 입력을 모아 한 번에 이동한다.
   let seekTimer = null;
-  let seekCount = 0;
+  let seekCount = 0; // 누르고 있는 동안 반복된 횟수
+  let seekKeyAt = 0;
+  let strip = null; // 장면 그림 묶음: {url, cols, rows, count, interval(초)}
+  let stripPage = -1; // 보여주고 있는 그림
+  let stripWant = -1; // 받고 있는 그림
+  let stripTimer = null;
+  let scenes = []; // 대표 장면: [{at, image}]
+  let scene = -1; // 장면 선택 화면에서 고른 장면. -1이면 닫혀 있다.
   let positions = read('pos', []); // 이어보기: [[영상 번호, 초]] 최근 100개
   let lastTime = 0;
 
   const VOD_BUTTONS = [
     { icon: 'play', label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
+    { icon: 'scene', label: () => '장면 선택', run: openScenes },
     { icon: 'restart', label: () => '처음부터', run: () => { video.currentTime = 0; play(); } },
     { icon: 'star', label: () => (isFav(current.id) ? '즐겨찾기 해제' : '즐겨찾기'), run: toggleFav },
     { icon: 'quality', label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
     { icon: 'chat', label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode }
   ];
+  const PLAIN_VOD_BUTTONS = VOD_BUTTONS.filter((b) => b.icon !== 'scene'); // 장면 그림이 없는 영상
   const LIVE_BUTTONS = [
     { icon: 'play', label: () => (video.paused ? '재생' : '일시정지'), run: togglePlay },
     { icon: 'star', label: () => (isFav(current.id) ? '즐겨찾기 해제' : '즐겨찾기'), run: toggleFav },
@@ -592,7 +601,10 @@
     retries = 0;
     btn = 0;
     onSeek = !!it.vod;
-    seekTo = null;
+    cancelSeek();
+    closeScenes();
+    strip = null;
+    scenes = [];
     lastTime = it.vod ? savedPosition(it.vod) : 0;
     layoutChat();
     $('player').style.display = 'block';
@@ -608,13 +620,14 @@
   function destroy() {
     session++;
     clearTimeout(retryTimer);
-    clearTimeout(seekTimer);
     if (hls) { hls.destroy(); hls = null; }
   }
 
   function closePlayer(stay) {
     savePosition();
     destroy();
+    cancelSeek();
+    closeScenes();
     hideBar();
     closeChat();
     current = null;
@@ -673,11 +686,35 @@
     }
     if (!d.videoId || !d.inKey) { return Promise.reject(new Error('아직 볼 수 없는 영상')); }
     return getText('https://apis.naver.com/neonplayer/vodplay/v2/playback/' + d.videoId + '?key=' + encodeURIComponent(d.inKey)).then((t) => {
-      const sets = new DOMParser().parseFromString(t, 'text/xml').getElementsByTagName('AdaptationSet');
-      const ts = Array.from(sets).filter((s) => s.getAttribute('mimeType') === 'video/mp2t' && s.getAttribute('nvod:m3u'))[0];
-      if (!ts) { throw new Error('HLS 없음'); }
-      return ts.getAttribute('nvod:m3u');
+      // 긴 영상은 1MB가 넘으므로 전체를 해석하지 않고 필요한 부분만 찾는다.
+      const url = (t.match(/<AdaptationSet [^>]*>/g) || []).filter((s) => attr(s, 'mimeType') === 'video/mp2t').map((s) => attr(s, 'nvod:m3u'))[0];
+      if (!url) { throw new Error('HLS 없음'); }
+      readScenes(t);
+      return url;
     });
+  }
+  function attr(tag, name) {
+    const m = new RegExp('\\s' + name + '="([^"]*)"').exec(tag);
+    return m ? m[1].replace(/&amp;/g, '&') : '';
+  }
+  function readScenes(t) {
+    const from = t.indexOf('<nvod:Thumbnails');
+    const x = from < 0 ? '' : t.slice(from, t.indexOf('</nvod:Thumbnails>', from));
+    const page = (/<nvod:Page [^>]*>/.exec(x) || [''])[0];
+    const piece = (/<nvod:Piece [^>]*>/.exec(x) || [''])[0];
+    const src = /patternType="sequence_pattern"[^>]*>(https:[^<]*#[^<]*)</.exec(x);
+    const s = src && {
+      url: src[1].replace(/&amp;/g, '&'), cols: +attr(page, 'column'), rows: +attr(page, 'row'),
+      count: +attr(page, 'totalPieceSize'), interval: attr(piece, 'intervalType') === 'millisecond' ? attr(piece, 'interval') / 1000 : 0
+    };
+    strip = s && s.cols && s.rows && s.count && s.interval ? s : null;
+    stripPage = -1;
+    stripWant = -1;
+    scenes = [];
+    const each = /<nvod:Thumbnail targetTime="PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?">\s*<nvod:Source[^>]*>(https:[^<?]+)/g;
+    for (let m = each.exec(x); m; m = each.exec(x)) {
+      scenes.push({ at: (m[1] || 0) * 3600 + (m[2] || 0) * 60 + +(m[3] || 0), image: m[4] + '?type=w480' });
+    }
   }
 
   function attach(url, options, my) {
@@ -765,7 +802,7 @@
     play: 'M7 4l13 8-13 8z', pause: 'M8 5v14M16 5v14', restart: 'M4 5v5h5M4.6 10a8 8 0 1 1-.6 4',
     star: 'M12 3l2.7 5.7 6.3.8-4.6 4.3 1.2 6.2-5.6-3-5.6 3 1.2-6.2L3 9.5l6.3-.8z',
     quality: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5', live: 'M5 5l9 7-9 7zM19 5v14',
-    chat: 'M4 5h16v11h-9l-5 4v-4H4z', history: 'M12 7v5l3.5 2M4 5v4h4M4.3 9A8.2 8.2 0 1 1 4 13'
+    chat: 'M4 5h16v11h-9l-5 4v-4H4z', scene: 'M4 5h7v6H4zM14 5h6v6h-6zM4 14h7v5H4zM14 14h6v5h-6z', history: 'M12 7v5l3.5 2M4 5v4h4M4.3 9A8.2 8.2 0 1 1 4 13'
   };
   function button() {
     const d = el('btn');
@@ -797,28 +834,125 @@
     $('seek').className = onSeek ? 'focus' : '';
     paintTime();
   }
-  function buttons() { return current.vod ? VOD_BUTTONS : LIVE_BUTTONS; }
+  function buttons() { return !current.vod ? LIVE_BUTTONS : scenes.length ? VOD_BUTTONS : PLAIN_VOD_BUTTONS; }
   function paintTime() {
     if (!current || !current.vod) { return; }
     const t = seekTo === null ? video.currentTime || lastTime : seekTo;
     const d = video.duration || 0;
     $('fill').style.width = (d ? Math.min(100, t / d * 100) : 0) + '%';
     $('time').textContent = clock(t) + ' / ' + clock(d);
+    if (seekTo !== null && d) { paintPreview(); }
   }
-  // 누르고 있을수록 크게 이동한다: 10초 → 30초 → 1분 → 5분
-  function seekBy(dir) {
+  // 짧게 누르면 10초, 누르고 있으면 30초 → 1분 → 5분으로 커진다. 긴 영상은 최대 10분까지 커진다.
+  function seekBy(dir, held) {
     if (!video.duration) { return; }
-    seekCount++;
-    const step = seekCount > 30 ? 300 : seekCount > 15 ? 60 : seekCount > 5 ? 30 : 10;
+    seekCount = held ? seekCount + 1 : 0;
+    const top = Math.max(60, Math.min(600, Math.round(video.duration / 7200) * 60));
+    const step = seekCount > 45 ? top : seekCount > 28 ? Math.min(300, top) : seekCount > 15 ? 60 : seekCount > 5 ? 30 : 10;
     const from = seekTo === null ? video.currentTime : seekTo;
     seekTo = Math.max(0, Math.min(video.duration - 5, from + dir * step));
+    $('bar').className = 'scrub';
     clearTimeout(seekTimer);
-    seekTimer = setTimeout(() => {
-      video.currentTime = seekTo;
-      lastTime = seekTo;
-      seekTo = null;
-      seekCount = 0;
-    }, 600);
+    // 손을 떼면 장면을 볼 시간을 잠깐 준 뒤 이동한다.
+    seekTimer = setTimeout(commitSeek, seekCount ? 1500 : 900);
+  }
+  function commitSeek() {
+    if (seekTo === null) { return; }
+    video.currentTime = seekTo;
+    lastTime = seekTo;
+    cancelSeek();
+  }
+  function cancelSeek() {
+    clearTimeout(seekTimer);
+    clearTimeout(stripTimer);
+    seekTo = null;
+    seekCount = 0;
+    stripWant = stripPage;
+    $('bar').className = '';
+    paintTime();
+  }
+  function paintPreview() {
+    const d = video.duration;
+    const width = $('track').offsetWidth;
+    const x = Math.max(192, Math.min(width - 192, seekTo / d * width));
+    $('pre').style.transform = 'translateX(' + Math.round(x) + 'px)';
+    $('pretime').textContent = clock(seekTo);
+    const diff = Math.round(seekTo - video.currentTime);
+    $('predelta').textContent = (diff < 0 ? '−' : '+') + clock(Math.abs(diff)).replace(/^0:0?/, '');
+    $('frame').className = strip ? '' : 'none';
+    if (!strip) { return; }
+    const n = Math.min(strip.count - 1, Math.floor(seekTo / strip.interval));
+    const size = strip.cols * strip.rows;
+    const page = Math.floor(n / size);
+    const i = n % size;
+    $('frame').style.backgroundSize = strip.cols * 384 + 'px ' + strip.rows * 216 + 'px';
+    $('frame').style.backgroundPosition = -(i % strip.cols) * 384 + 'px ' + -Math.floor(i / strip.cols) * 216 + 'px';
+    if (page === stripWant) { return; }
+    // 그림 한 장에 100장면이 들어 있어 크다. 빠르게 지나가는 동안에는 받지 않는다.
+    stripWant = page;
+    stripPage = -1;
+    $('frame').style.backgroundImage = '';
+    clearTimeout(stripTimer);
+    stripTimer = setTimeout(() => loadStrip(page), 150);
+  }
+  // 처음 이동할 때 바로 보이도록 지금 구간의 그림을 미리 받아 둔다.
+  let warmed = null;
+  function warmStrip() {
+    if (!strip || warmed === strip) { return; }
+    warmed = strip;
+    new Image().src = strip.url.replace('#', Math.floor(Math.min(strip.count - 1, lastTime / strip.interval) / (strip.cols * strip.rows)));
+  }
+  function loadStrip(page) {
+    const s = strip;
+    const img = new Image();
+    img.src = s.url.replace('#', page);
+    img.decode().then(() => {
+      if (s !== strip || page !== stripWant) { return; }
+      stripPage = page;
+      setImage($('frame'), img.src);
+    }).catch(() => {});
+  }
+
+  // ---------- 장면 선택 ----------
+  const SCENE_COLS = 5;
+  function openScenes() {
+    if (!scenes.length) { return; }
+    hideBar();
+    const t = video.currentTime || lastTime;
+    scene = 0;
+    $('sgrid').textContent = '';
+    scenes.forEach((s, i) => {
+      if (s.at <= t) { scene = i; } // 지금 보는 구간부터 고른다
+      const d = $('sgrid').appendChild(el('scene'));
+      setImage(d.appendChild(el('pic')), s.image);
+      d.appendChild(el('at', clock(s.at)));
+    });
+    $('scenes').style.display = 'block';
+    paintScenes();
+  }
+  function paintScenes() {
+    Array.from($('sgrid').children).forEach((d, i) => { d.className = 'scene' + (i === scene ? ' focus' : ''); });
+  }
+  function closeScenes() {
+    scene = -1;
+    $('scenes').style.display = 'none';
+    $('sgrid').textContent = '';
+  }
+  function sceneKey(k) {
+    if (k === 'back') { closeScenes(); showBar(); return; }
+    if (k === 'ok') {
+      video.currentTime = lastTime = scenes[scene].at;
+      closeScenes();
+      onSeek = true; // 이어서 좌우로 조금씩 맞출 수 있게 한다
+      play();
+      showBar();
+      return;
+    }
+    if (k === 'left' && scene % SCENE_COLS > 0) { scene--; }
+    if (k === 'right' && scene % SCENE_COLS < SCENE_COLS - 1 && scene < scenes.length - 1) { scene++; }
+    if (k === 'up' && scene >= SCENE_COLS) { scene -= SCENE_COLS; }
+    if (k === 'down' && scene + SCENE_COLS < scenes.length) { scene += SCENE_COLS; }
+    paintScenes();
   }
   function showBar() {
     barOpen = true;
@@ -833,28 +967,35 @@
     $('bar').style.display = 'none';
   }
 
-  function playerKey(k) {
+  function playerKey(k, repeat) {
+    if (scene >= 0) { sceneKey(k); return; }
+    if (seekTo !== null && k === 'back') { cancelSeek(); showBar(); return; }
+    if (seekTo !== null && k === 'ok') { commitSeek(); showBar(); return; }
+    if (seekTo !== null && (k === 'up' || k === 'down')) { return; }
     if (k === 'back') { if (barOpen) { hideBar(); } else { closePlayer(); } return; }
     if (k === 'playpause') { togglePlay(); showBar(); return; }
     if (k === 'play') { play(); return; }
     if (k === 'pause') { video.pause(); return; }
     if (current.vod && (k === 'left' || k === 'right') && (!barOpen || onSeek)) {
       onSeek = true;
-      seekBy(k === 'left' ? -1 : 1);
+      const now = Date.now();
+      seekBy(k === 'left' ? -1 : 1, repeat || now - seekKeyAt < 180);
+      seekKeyAt = now;
       showBar();
       return;
     }
     if (!barOpen) { showBar(); return; }
+    if (current.vod && k === 'up' && onSeek && scenes.length) { openScenes(); return; }
     if (current.vod && k === 'up') { onSeek = true; }
     if (current.vod && k === 'down') { onSeek = false; }
     if (k === 'ok' && onSeek) { togglePlay(); showBar(); return; }
     if (k === 'left' && btn > 0) { btn--; }
     if (k === 'right' && btn < buttons().length - 1) { btn++; }
     if (k === 'ok') { buttons()[btn].run(); }
-    if (current) { showBar(); } // '지난 방송'을 누르면 플레이어가 닫힌다
+    if (current && scene < 0) { showBar(); } // '지난 방송'을 누르면 플레이어가 닫힌다
   }
 
-  video.addEventListener('playing', () => { retries = 0; notice(''); if (barOpen) { paintBar(); } });
+  video.addEventListener('playing', () => { retries = 0; notice(''); warmStrip(); if (barOpen) { paintBar(); } });
   video.addEventListener('timeupdate', () => {
     if (!current || !current.vod || !hls || video.seeking || !video.currentTime) { return; }
     lastTime = video.currentTime;
@@ -880,7 +1021,7 @@
     const k = KEYS[e.keyCode];
     if (!k) { return; }
     e.preventDefault();
-    if (current) { playerKey(k); } else { lastKey = Date.now(); browseKey(k); }
+    if (current) { playerKey(k, e.repeat); } else { lastKey = Date.now(); browseKey(k); }
   });
 
   TABS.forEach((t) => $('tabs').appendChild(el('tab', t[1])));

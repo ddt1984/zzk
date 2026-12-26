@@ -86,6 +86,23 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:var(--i
 #seek.focus #fill:after{right:-17px;top:-11px;width:34px;height:34px;background:var(--text)}
 #time{margin-left:32px;font-size:27px;font-weight:600;font-variant-numeric:tabular-nums}
 #btns{display:flex}
+/* 이동할 장면 미리보기 */
+#pre{display:none;position:absolute;left:0;bottom:36px;width:384px;margin-left:-192px;text-align:center;will-change:transform}
+#frame{width:384px;height:216px;margin-bottom:10px;border-radius:14px;border:4px solid var(--text);background:var(--panel) no-repeat}
+#frame.none{display:none}
+#pretime{display:inline-block;font-size:36px;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums}
+#predelta{display:inline-block;margin-left:14px;font-size:26px;font-weight:600;color:var(--mint);font-variant-numeric:tabular-nums}
+#hint{display:none;position:absolute;bottom:78px;font-size:26px;font-weight:600;color:#cbc7dc;white-space:pre}
+.scrub #pre,.scrub #hint{display:block}
+.scrub #phead,.scrub #btns{visibility:hidden}
+/* 장면 선택 */
+#scenes{display:none;position:absolute;left:0;top:0;width:1920px;height:1080px;background:rgba(9,8,15,.94)}
+#shead{padding:150px 0 44px 96px;font-size:44px;font-weight:800}
+#sgrid{padding-left:96px;display:grid;grid-template-columns:repeat(5,320px);grid-gap:44px 32px}
+.scene .pic{width:320px;height:180px;border-radius:14px;background:var(--panel) center/cover no-repeat}
+.scene .at{margin-top:14px;font-size:28px;font-weight:600;color:var(--dim);font-variant-numeric:tabular-nums}
+.scene.focus .pic{box-shadow:0 0 0 6px var(--text)}
+.scene.focus .at{color:var(--text)}
 .btn{display:flex;align-items:center;height:68px;font-size:26px;font-weight:600;padding:0 24px 0 20px;margin-right:12px;border-radius:34px;white-space:nowrap;background:rgba(255,255,255,.13)}
 .btn svg{width:30px;height:30px;margin-right:11px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .btn.focus{background:var(--text);color:var(--ink)}
