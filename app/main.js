@@ -856,27 +856,8 @@
   font.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css';
   document.head.appendChild(font);
 
-  // 첫 목록이 준비될 때까지 노이즈를 보여준다. 작게 그려 늘리므로 TV에서도 가볍다.
+  // 첫 목록이 준비될 때까지 노이즈(main.html)를 보여준다.
   const splash = $('splash');
-  const ctx = splash.getContext('2d');
-  const noise = ctx.createImageData(splash.width, splash.height);
-  const dots = new Uint32Array(noise.data.buffer);
-  let frame = 0;
-  const drawNoise = () => {
-    frame++;
-    const band = (frame * 7) % (splash.height + 60) - 60; // 천천히 내려오는 밝은 띠
-    for (let y = 0, i = 0; y < splash.height; y++) {
-      const base = (y > band && y < band + 40 ? 50 : 14) + (y % 2 ? 0 : 12);
-      const tear = Math.random() < 0.03 ? 70 : 0;
-      for (let x = 0; x < splash.width; x++, i++) {
-        const v = base + tear + (Math.random() * 130 | 0);
-        dots[i] = 0xff000000 | v << 16 | v << 8 | v;
-      }
-    }
-    ctx.putImageData(noise, 0, 0);
-  };
-  drawNoise();
-  const noiseTimer = setInterval(drawNoise, 50);
   const minimum = new Promise((r) => { skipIntro = r; setTimeout(r, 1800); }); // 아무 버튼이나 누르면 줄인다
   // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
   const listed = waitService(20).catch(() => {}).then(() => {
@@ -888,6 +869,6 @@
   Promise.all([listed, minimum]).then(() => {
     skipIntro = null;
     splash.className = 'off';
-    setTimeout(() => { clearInterval(noiseTimer); splash.style.display = 'none'; }, 400);
+    setTimeout(() => { splash.style.display = 'none'; }, 400);
   });
 }());

@@ -4,9 +4,52 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1920">
 <title>ZZK</title>
-<link rel="stylesheet" href="style.css">
+<link rel="preload" href="style.css" as="style">
+<link rel="preload" href="lib/hls.min.js" as="script">
+<link rel="preload" href="main.js" as="script">
+<style>
+/* 시작 화면: 노이즈는 한 번만 그리고 transform으로 흔든다. 앱을 불러오느라 바빠도 끊기지 않는다. */
+html,body{margin:0;background:#111}
+#splash{position:absolute;left:0;top:0;z-index:9;width:1920px;height:1080px;overflow:hidden;background:#111;transition:opacity .3s}
+#splash.off{opacity:0;pointer-events:none}
+#snow{position:absolute;left:0;top:0;width:2400px;height:1380px;image-rendering:pixelated;will-change:transform;animation:snow .5s infinite steps(1,end)}
+#band{position:absolute;left:0;top:-240px;width:1920px;height:240px;background:rgba(255,255,255,.14);will-change:transform;animation:band 1.7s infinite linear}
+@keyframes snow{0%{transform:translate(0,0)}10%{transform:translate(-318px,-126px)}20%{transform:translate(-84px,-282px)}30%{transform:translate(-456px,-48px)}40%{transform:translate(-198px,-210px)}50%{transform:translate(-390px,-294px)}60%{transform:translate(-36px,-90px)}70%{transform:translate(-270px,-6px)}80%{transform:translate(-474px,-174px)}90%{transform:translate(-132px,-252px)}}
+@keyframes band{to{transform:translateY(1320px)}}
+</style>
 </head>
 <body>
+<div id="splash"><canvas id="snow" width="400" height="230"></canvas><div id="band"></div></div>
+<script>
+(function () {
+  var ctx = document.getElementById('snow').getContext('2d');
+  var image = ctx.createImageData(400, 230);
+  var dots = new Uint32Array(image.data.buffer);
+  for (var i = 0; i < dots.length; i++) {
+    var v = 20 + (Math.random() * 130 | 0);
+    dots[i] = 0xff000000 | v << 16 | v << 8 | v;
+  }
+  ctx.putImageData(image, 0, 0);
+  // 노이즈가 화면에 나온 다음 스타일과 코드를 순서대로 불러온다.
+  function code() {
+    ['lib/hls.min.js', 'main.js'].forEach(function (src) {
+      var s = document.createElement('script');
+      s.async = false;
+      s.src = src;
+      document.body.appendChild(s);
+    });
+  }
+  requestAnimationFrame(function () {
+    setTimeout(function () {
+      var l = document.createElement('link');
+      l.rel = 'stylesheet';
+      l.href = 'style.css';
+      l.onload = l.onerror = code;
+      document.head.appendChild(l);
+    }, 0);
+  });
+}());
+</script>
 <div id="browse">
   <div id="back"><div class="shot"></div><div class="shot"></div><div id="shade"></div></div>
   <div id="view"><div id="ring"></div><div id="page">
@@ -43,8 +86,5 @@
     <div id="btns"></div>
   </div>
 </div>
-<canvas id="splash" width="320" height="180"></canvas>
-<script src="lib/hls.min.js"></script>
-<script src="main.js"></script>
 </body>
 </html>
