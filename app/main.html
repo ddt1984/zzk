@@ -30,6 +30,49 @@ html,body{margin:0;background:#111}
     dots[i] = 0xff000000 | v << 16 | v << 8 | v;
   }
   ctx.putImageData(image, 0, 0);
+  // 치지직 소리. 소리를 낼 수 없는 환경이면 조용히 넘어간다.
+  function sound() {
+    var audio = new AudioContext();
+    var rate = audio.sampleRate;
+    var buffer = audio.createBuffer(1, rate * 2, rate);
+    var wave = buffer.getChannelData(0);
+    var volume = 0.1; // 소리 자체를 작게 만들어 어떤 경우에도 커지지 않게 한다
+    var level = 0.5;
+    for (var i = 0; i < wave.length; i++) {
+      // 0.03초마다 세기를 바꾸고 가끔 튀는 소리를 섞어 지직거리게 한다.
+      if (i % (rate * 0.03 | 0) === 0) { level = Math.random() < 0.25 ? 1 : 0.35 + Math.random() * 0.3; }
+      wave[i] = (Math.random() * 2 - 1) * level;
+      if (Math.random() < 0.0004) { wave[i] = Math.random() < 0.5 ? -1 : 1; }
+      wave[i] *= volume;
+    }
+    var source = audio.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    var filter = audio.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 900;
+    var gain = audio.createGain();
+    var now = audio.currentTime;
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(1, now + 0.15);
+    source.connect(filter);
+    filter.connect(gain);
+    var fade = audio.createGain();
+    gain.connect(fade);
+    fade.connect(audio.destination);
+    source.start();
+    var stopped = false;
+    window.zzkHeard = function () { return audio.currentTime > 0.7; };
+    // main.js가 메인 화면을 보여줄 때 부른다.
+    window.zzkHush = function () {
+      if (stopped) { return; }
+      stopped = true;
+      if (!audio.currentTime) { audio.close(); return; } // 아직 소리가 나기 전
+      fade.gain.setTargetAtTime(0, audio.currentTime, 0.1);
+      setTimeout(function () { audio.close(); }, 600);
+    };
+    setTimeout(window.zzkHush, 8000); // 불러오기가 오래 걸려도 계속 울리지 않게 한다
+  }
   // 노이즈가 화면에 나온 다음 스타일과 코드를 순서대로 불러온다.
   function code() {
     ['lib/hls.min.js', 'main.js'].forEach(function (src) {
@@ -41,6 +84,7 @@ html,body{margin:0;background:#111}
   }
   requestAnimationFrame(function () {
     setTimeout(function () {
+      try { sound(); } catch (e) {}
       var l = document.createElement('link');
       l.rel = 'stylesheet';
       l.href = 'style.css';

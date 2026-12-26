@@ -1035,7 +1035,9 @@
 
   // 첫 목록이 준비될 때까지 노이즈(main.html)를 보여준다.
   const splash = $('splash');
-  const minimum = new Promise((r) => { skipIntro = r; setTimeout(r, 900); }); // 아무 버튼이나 누르면 줄인다
+  // 소리가 늦게 나는 TV에서는 소리가 들릴 때까지 최대 1.8초 기다린다. 아무 버튼이나 누르면 바로 넘어간다.
+  const heard = (left) => (left <= 0 || !window.zzkHeard || window.zzkHeard() ? null : wait(100).then(() => heard(left - 1)));
+  const minimum = new Promise((r) => { skipIntro = r; wait(900).then(() => heard(9)).then(r); });
   // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
   const listed = waitService(20).catch(() => {}).then(() => {
     openTab(0);
@@ -1046,6 +1048,7 @@
   Promise.all([listed, minimum]).then(() => {
     skipIntro = null;
     splash.className = 'off';
+    if (window.zzkHush) { window.zzkHush(); }
     setTimeout(() => { splash.style.display = 'none'; }, 400);
   });
 }());
