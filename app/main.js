@@ -1,7 +1,7 @@
 // 빌드 없이 Chromium 69에서 실행된다. ?. 와 ?? 는 쓰지 않는다.
 (function () {
   'use strict';
-  const SERVICE = 'http://127.0.0.1:8788';
+  const SERVICE = 'http://127.0.0.1:8790';
   const COLS = 4;
   const PAGE = 20;
   const COL_WIDTH = 448; // 카드 416 + 간격 32

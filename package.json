@@ -1,6 +1,6 @@
 {
   "name": "zzk",
-  "version": "1.6.0",
+  "version": "auto",
   "private": true,
   "description": "Tizen 5.5 TV에서 보는 개인용 치지직 뷰어",
   "packageType": "app",
