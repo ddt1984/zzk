@@ -399,7 +399,8 @@
   // ---------- 카메라 ----------
   // 움직임은 모두 CSS transition에 맡긴다. 그림을 그리느라 코드가 바빠도 TV에서 끊기지 않는다.
   const goal = { yaw: 0, x: 0, y: 0, d: 2700 };
-  const GLIDE = 'cubic-bezier(.2,.6,.25,1)';
+  const GLIDE = 'cubic-bezier(.15,.75,.3,1)';
+  const STEP = 260; // 한 칸 옆으로 가는 시간
   const LAND = 'cubic-bezier(.16,.9,.3,1)';
   const DIVE = 'cubic-bezier(.76,0,.24,1)';
   let view = 0; // 보이는 칸 중 맨 왼쪽
@@ -546,14 +547,16 @@
       const gap = Date.now() - glideAt;
       glideAt = Date.now();
       clearTimeout(easeTimer);
-      if (gap < 400) {
-        place(gap * 2, 'linear');
-        easeTimer = setTimeout(() => { if (!busy && !current) { place(450, GLIDE); } }, gap * 1.5);
-      } else { place(450, GLIDE); }
-      // 새 칸은 멈춘 뒤에 만든다. 계속 넘기고 있어 여유가 줄었을 때만 바로 만든다.
-      glideEnd = Date.now() + 470;
+      // 따로따로 빠르게 누를 때(220ms 이상)는 매번 바로 따라붙는다.
+      if (gap < 220) {
+        place(gap * 1.35, 'linear');
+        easeTimer = setTimeout(() => { if (!busy && !current) { place(STEP, GLIDE); } }, gap * 1.25);
+      } else { place(STEP, GLIDE); }
+      // 새 칸은 멈춘 뒤에 만든다. 여유가 줄었으면 바로 만들되, 움직임이 먼저 시작되게 한 박자 늦춘다.
+      glideEnd = Date.now() + STEP + 20;
       clearTimeout(wrapTimer);
-      if (Math.abs(goal.yaw / BEND - wrapped) >= 2) { wrapWindow(); } else { wrapTimer = setTimeout(() => { if (!busy && !current) { wrapWindow(); } }, 480); }
+      const low = Math.abs(goal.yaw / BEND - wrapped) >= 2;
+      wrapTimer = setTimeout(() => { if (!busy && !current) { wrapWindow(); } }, low ? 20 : 480);
     }
     paint();
   }
@@ -573,7 +576,7 @@
     look(cur);
     wrapWindow();
     paint();
-    if (from === undefined) { place(450, GLIDE); return; }
+    if (from === undefined) { place(STEP, GLIDE); return; }
     const yaw = goal.yaw;
     goal.yaw += from * BEND;
     if (dark) { goal.d = 2700; }
@@ -584,7 +587,7 @@
   function flyTo(s, from) {
     busy = true;
     show(s, from);
-    return fly(700, LAND).then(() => { busy = false; });
+    return fly(480, LAND).then(() => { busy = false; });
   }
   function toStart() {
     busy = true;
@@ -601,7 +604,7 @@
     cur = mounted.get(0).list[0];
     look(cur);
     paint();
-    fly(500 + from * 90, LAND).then(() => { wrapWindow(); busy = false; refresh(true); });
+    fly(350 + from * 50, LAND).then(() => { wrapWindow(); busy = false; refresh(true); });
   }
   function goBack() {
     const s = trail.pop();
