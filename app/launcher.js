@@ -7,19 +7,6 @@
   var SERVICE = 'http://127.0.0.1:8790';
   var KEY = 'zzk.commit'; // 마지막으로 잘 열린 커밋
 
-  var ctx = document.getElementById('c').getContext('2d');
-  var image = ctx.createImageData(320, 180);
-  var dots = new Uint32Array(image.data.buffer);
-  function noise() {
-    for (var i = 0; i < dots.length; i++) {
-      var v = 20 + (Math.random() * 130 | 0);
-      dots[i] = 0xff000000 | v << 16 | v << 8 | v;
-    }
-    ctx.putImageData(image, 0, 0);
-  }
-  noise();
-  var timer = setInterval(noise, 50);
-
   function get(url, accept) {
     return new Promise(function (resolve, reject) {
       var x = new XMLHttpRequest();
@@ -63,8 +50,7 @@
       if (isCommit(last)) { return open(last); }
       throw e;
     }).catch(function (e) {
-      clearInterval(timer);
-      ctx.clearRect(0, 0, 320, 180);
+      document.getElementById('aura').style.display = 'none';
       document.getElementById('m').textContent = 'ZZK를 열지 못했습니다 (' + e.message + ')\n확인 버튼을 누르면 다시 시도합니다';
     });
   }
