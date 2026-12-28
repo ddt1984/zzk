@@ -80,12 +80,13 @@
   }
 
   // ---------- 목록 화면: 떠 있는 화면들 ----------
-  // 30도짜리 칸이 오른쪽으로 이어진다. 화면에는 앞뒤 몇 칸만 만들고, 지나간 칸은 새 방송에 다시 쓴다.
-  const RAD = 7680 / Math.PI / 2; // 둥글게 늘어선 화면들의 반지름
+  // 세로 한 줄이 한 칸이고 오른쪽으로 이어진다. 앞뒤 몇 칸만 만들고, 지나간 칸은 새 방송에 다시 쓴다.
+  const COLS = 4; // 한눈에 보이는 칸
+  const BEND = 10; // 칸마다 꺾이는 각도. 작을수록 평평하다.
+  const RAD = 640 / (BEND * Math.PI / 180); // 둥글게 늘어선 화면들의 반지름
   const H = 1114; // 큰 화면 3줄의 높이
   const EYE = 1000; // style.css의 perspective와 같아야 한다
-  const FAR = 1480; // 고를 때의 거리
-  const HOME = 15; // 시작할 때 조금 오른쪽을 봐서 왼쪽이 비어 보이지 않게 한다
+  const FAR = 1600; // 고를 때의 거리
   const big = (y) => [0, y + 179, 620, 358];
   const small = (row, down) => [-160, 160].map((x) => [x, row * 189 + 84.5 + (down || 0), 300, 169]);
   // 칸의 배치. 첫 자리가 가장 앞선 방송이라 가운데에 둔다.
@@ -236,7 +237,8 @@
     o.ref.width = 160;
     o.ref.height = 90;
     const box = o.el.appendChild(el('in'));
-    [o.pic, el('edge'), o.ref, o.tag].forEach((x) => box.appendChild(x));
+    [o.pic, el('edge'), o.ref].forEach((x) => box.appendChild(x));
+    o.el.appendChild(o.tag);
     $('ring').appendChild(o.el);
     return o;
   }
@@ -250,8 +252,8 @@
       const wide = q[2] > 400;
       const p = {
         b: n, i: i, item: s.item, x: n * 640 + q[0], y: q[1], w: q[2], h: q[3], wide: wide,
-        a: n * 30 + q[0] / 7680 * 360, z: wide ? scatter(n, i + 21) * 60 : 30 + scatter(n, i + 22) * 170,
-        floor: q[1] + q[3] / 2 > H - 5, img: null, dead: false
+        a: (n + q[0] / 640) * BEND, z: wide ? scatter(n, i + 21) * 60 : 30 + scatter(n, i + 22) * 170,
+        floor: q[1] + q[3] / 2 > H - 5, img: null, dead: false, on: false
       };
       const o = p.o = node(wide ? 'big' : 'small');
       o.el.className = 'p wait ' + o.kind + (dark ? ' dark' : '');
@@ -275,10 +277,12 @@
     mounted.delete(n);
   }
   function clearWall() { Array.from(mounted.keys()).forEach(unmount); jobs = []; }
-  function wrapWindow() {
-    const c = Math.round(cam.yaw / 30);
-    const lo = Math.max(0, c - 3);
-    const hi = c + 5;
+  // also: 지금 지나가는 중이라 함께 남겨 둘 칸
+  function wrapWindow(also) {
+    const c = goal.yaw / BEND;
+    const lo = Math.max(0, Math.floor(Math.min(c, also === undefined ? c : also) - 4));
+    const hi = Math.ceil(Math.max(c, also === undefined ? c : also) + 4);
+    wrapped = c;
     grow(src, hi);
     Array.from(mounted.keys()).forEach((n) => { if (n < lo || n > hi) { unmount(n); } });
     for (let n = lo; n <= hi && n < src.blocks.length; n++) { if (!mounted.has(n)) { mount(n); } }
@@ -315,6 +319,7 @@
       if (p.dead) { return; }
       p.img = img;
       jobs.push(p);
+      pump();
     });
   }
   function draw(p) {
@@ -365,70 +370,62 @@
   }
 
   // ---------- 카메라 ----------
-  const cam = { yaw: 0, y: 0, d: 2700 };
-  const goal = { yaw: HOME, y: 0, d: FAR };
-  const speed = { yaw: 0, y: 0, d: 0 };
-  const AXES = ['yaw', 'y', 'd'];
-  let tween = null;
-  let ticking = false;
-  let tickAt = 0;
+  // 움직임은 모두 CSS transition에 맡긴다. 그림을 그리느라 코드가 바빠도 TV에서 끊기지 않는다.
+  const goal = { yaw: 0, y: 0, d: 2700 };
+  const GLIDE = 'cubic-bezier(.2,.6,.25,1)';
+  const LAND = 'cubic-bezier(.16,.9,.3,1)';
+  const DIVE = 'cubic-bezier(.76,0,.24,1)';
+  let view = 0; // 보이는 칸 중 맨 왼쪽
+  let glideEnd = 0; // 옆으로 움직이는 것이 끝나는 때
+  let wrapTimer = null;
+  let wrapped = 0; // 칸을 마지막으로 만들었을 때의 가운데
   let dark = true; // 인트로가 끝날 때까지 새로 만든 화면은 꺼 둔다
-  const inOut = (x) => (x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2);
-  const out = (x) => 1 - Math.pow(1 - x, 4);
+  function place(ms, ease) {
+    const ring = $('ring');
+    ring.style.transition = ms ? 'transform ' + ms + 'ms ' + ease : 'none';
+    ring.style.transform = 'translate3d(0,' + goal.y + 'px,' + (EYE - goal.d + RAD) + 'px) rotateY(' + goal.yaw + 'deg)';
+    if (!ms) { ring.getBoundingClientRect(); } // 다음 움직임이 이 자리에서 시작하게 한다
+  }
+  function fly(ms, ease) {
+    place(ms, ease);
+    return wait(ms + 30);
+  }
+  // 고른 화면이 가운데 두 칸을 벗어날 때만 옆으로 움직인다.
   function look(p) {
-    goal.yaw = src.blocks.length > 1 ? Math.max(HOME, p.a) : p.a;
-    goal.y = -(p.y - H / 2) * 0.16;
+    if (p.b < view + 1) { view = p.b - 1; }
+    if (p.b > view + COLS - 2) { view = p.b - COLS + 2; }
+    const n = src.blocks.length;
+    if (src.si >= src.sections.length) { view = Math.min(view, n - COLS); } // 목록의 끝
+    view = Math.max(0, view);
+    goal.yaw = (Math.min(n, COLS) - 1 + view * 2) / 2 * BEND;
+    goal.y = 0;
     goal.d = FAR;
   }
   function dive(p) {
     goal.yaw = p.a;
-    goal.y = -(p.y - H / 2) + 50;
+    goal.y = -(p.y - H / 2) + 28; // 28: 화면 가운데(540)와 #ring의 top 차이
     goal.d = EYE * p.w * (p.wide ? 1 : 1.25) / 1920 + (p.wide ? 90 : 150);
   }
-  function fly(ms, ease) {
-    return new Promise((r) => { tween = { from: Object.assign({}, cam), ms: ms, ease: ease, t0: performance.now(), done: r }; });
-  }
-  function tick(ms) {
-    if (!ticking) { return; }
-    let dt = Math.min(0.1, Math.max(0, ms - tickAt) / 1000);
-    tickAt = ms;
-    if (tween) {
-      const w = tween;
-      const x = Math.min(1, Math.max(0, (ms - w.t0) / w.ms));
-      AXES.forEach((k) => { cam[k] = w.from[k] + (goal[k] - w.from[k]) * w.ease(x); speed[k] = 0; });
-      if (x >= 1) { tween = null; w.done(); }
-      if (src && !current) { wrapWindow(); }
-    } else if (src && !current && !dark) {
-      // 용수철처럼 따라간다. 연달아 눌러도 속도가 이어진다. 느린 TV에서도 같은 빠르기가 되게 나눠 계산한다.
-      let far = 0;
-      AXES.forEach((k) => { far += Math.abs(goal[k] - cam[k]); });
-      for (; dt > 0; dt -= 0.017) {
-        const t = Math.min(dt, 0.017);
-        AXES.forEach((k) => { speed[k] += (72 * (goal[k] - cam[k]) - 17 * speed[k]) * t; cam[k] += speed[k] * t; });
-      }
-      if (far > 0.05) { wrapWindow(); }
-    }
-    while (jobs.length) {
-      const p = jobs.shift();
-      if (p.dead) { continue; }
+  // 도착한 그림을 한 장씩 그린다. 방송을 보는 동안에는 쉰다.
+  let pumping = false;
+  function pump() {
+    if (pumping || current) { return; }
+    pumping = true;
+    const next = () => {
+      while (jobs.length && jobs[0].dead) { jobs.shift(); }
+      if (!jobs.length || current) { pumping = false; return; }
+      // 움직이는 동안에는 보이는 화면만 그린다.
+      const moving = glideEnd - Date.now();
+      const i = moving > 0 ? jobs.findIndex((x) => !x.dead && Math.abs(x.a - goal.yaw) < 2.6 * BEND) : 0;
+      if (i < 0) { setTimeout(next, moving); return; }
+      const p = jobs.splice(i, 1)[0];
       draw(p);
       if (p.floor) { reflect(p.o); }
       p.o.el.classList.remove('wait');
       if (p === cur) { light(p); }
-      break;
-    }
-    const calm = Math.max(0, Math.min(1, (cam.d - 650) / 250));
-    $('ring').style.transform = 'translate3d(0,' + (cam.y + Math.sin(ms / 3300) * 4 * calm) + 'px,' + (EYE - cam.d + RAD) + 'px) rotateY(' + (cam.yaw + Math.sin(ms / 2600) * 0.9 * calm) + 'deg)';
-    mounted.forEach((l) => l.forEach((p) => {
-      const v = Math.abs(p.a - cam.yaw) < 72 ? 'visible' : 'hidden';
-      if (p.o.el.style.visibility !== v) { p.o.el.style.visibility = v; }
-    }));
-    requestAnimationFrame(tick);
-  }
-  // 방송을 보는 동안에는 멈춰서 TV의 힘을 모두 재생에 쓴다.
-  function run(on) {
-    if (on && !ticking) { tickAt = performance.now(); requestAnimationFrame(tick); }
-    ticking = on;
+      setTimeout(next, 30);
+    };
+    requestAnimationFrame(next);
   }
 
   // ---------- 고르기 ----------
@@ -469,7 +466,7 @@
     return [it.category, it.viewers === undefined ? '' : it.viewers.toLocaleString() + '명 시청 중'].filter(Boolean).join('  ·  ');
   }
   function paint() {
-    all().forEach((p) => { p.o.el.classList.toggle('on', p === cur); });
+    all().forEach((p) => { if (p.on !== (p === cur)) { p.on = p === cur; p.o.el.classList.toggle('on', p.on); } });
     $('where').textContent = src ? src.title : '';
     $('title').textContent = '';
     $('meta').textContent = '';
@@ -501,39 +498,68 @@
     });
     return best;
   }
-  function select(p) { cur = p; look(p); paint(); }
+  function select(p) {
+    const before = goal.yaw;
+    cur = p;
+    look(p);
+    if (goal.yaw !== before && !busy) {
+      place(450, GLIDE);
+      // 새 칸은 멈춘 뒤에 만든다. 계속 넘기고 있어 여유가 줄었을 때만 바로 만든다.
+      glideEnd = Date.now() + 470;
+      clearTimeout(wrapTimer);
+      if (Math.abs(goal.yaw / BEND - wrapped) >= 2) { wrapWindow(); } else { wrapTimer = setTimeout(() => { if (!busy && !current) { wrapWindow(); } }, 480); }
+    }
+    paint();
+  }
 
-  // 목록을 바꿔 보여준다. from: 시작할 카메라 각도. 없으면 지금 자리를 유지한다.
+  // 목록을 바꿔 보여준다. from: 몇 칸 옆에서 날아올지. 없으면 지금 자리를 유지한다.
   function show(s, from) {
     clearWall();
     src = s;
     cur = null;
     const at = s.at || { b: 0, i: 0 };
-    if (from !== undefined) { cam.yaw = at.b * 30 + from; }
+    if (from !== undefined) { view = Math.max(0, at.b - 1); }
+    goal.yaw = Math.max(at.b, 1.5) * BEND;
     wrapWindow();
     const l = mounted.get(at.b) || mounted.get(0);
-    if (l) { select(l[at.i] || l[0]); } else { paint(); }
+    if (!l) { paint(); return; }
+    cur = l[at.i] || l[0];
+    look(cur);
+    wrapWindow();
+    paint();
+    if (from === undefined) { place(450, GLIDE); return; }
+    const yaw = goal.yaw;
+    goal.yaw += from * BEND;
+    if (dark) { goal.d = 2700; }
+    place(0);
+    goal.yaw = yaw;
+    goal.d = FAR;
   }
   function flyTo(s, from) {
     busy = true;
     show(s, from);
-    return fly(700, out).then(() => { busy = false; });
+    return fly(700, LAND).then(() => { busy = false; });
   }
   function toStart() {
     busy = true;
-    const far = cam.yaw > 270; // 멀리 있었으면 한 바퀴만 돌아 돌아간다
-    if (far) { clearWall(); cam.yaw = 270; }
-    goal.yaw = HOME;
-    const ms = far ? 1150 : 500 + Math.max(0, cam.yaw) * 2;
-    cur = null;
-    const flown = fly(ms, out);
-    const aim = () => { const l = mounted.get(0); if (l) { select(l[0]); } else { requestAnimationFrame(aim); } };
-    aim();
-    flown.then(() => { if (!cur) { select(mounted.get(0)[0]); } busy = false; refresh(true); });
+    let from = goal.yaw / BEND;
+    if (from > 6) { // 멀리 있었으면 마지막 몇 칸만 지나간다
+      from = 6;
+      clearWall();
+      goal.yaw = from * BEND;
+      place(0);
+    }
+    view = 0;
+    goal.yaw = 0;
+    wrapWindow(from);
+    cur = mounted.get(0)[0];
+    look(cur);
+    paint();
+    fly(500 + from * 90, LAND).then(() => { wrapWindow(); busy = false; refresh(true); });
   }
   function goBack() {
     const s = trail.pop();
-    flyTo(s, 60).then(() => refresh(true));
+    flyTo(s, 2).then(() => refresh(true));
   }
 
   // 첫 목록을 새로 받는다. 앞쪽을 보고 있을 때만 바꿔서 보던 자리를 잃지 않게 한다.
@@ -566,7 +592,7 @@
       if (!h.sections.length) { throw new Error('방송 없음'); }
       home = h;
       homeAt = Date.now();
-      show(h, -34);
+      show(h, -1.2);
     }).catch((e) => { say('불러오지 못했습니다 (' + e.message + ')\n확인 버튼을 누르면 다시 시도합니다'); });
   }
 
@@ -584,7 +610,7 @@
       if (my !== request || busy || current || mode !== 'wall') { return; }
       if (!r.list.length) { toast(ch.name + ' · 지난 방송이 없습니다'); return; }
       trail.push(src);
-      flyTo(source(ch.name, [section('지난 방송', r.list, r.next)]), -60);
+      flyTo(source(ch.name, [section('지난 방송', r.list, r.next)]), -2);
     }).catch((e) => { if (my === request) { toast('불러오지 못했습니다 (' + e.message + ')'); } });
   }
 
@@ -619,7 +645,7 @@
       if (!s.sections.length) { $('none').textContent = '"' + word + '" 검색 결과가 없습니다'; return; }
       setMode('wall');
       trail = home ? [home] : [];
-      flyTo(s, -60);
+      flyTo(s, -2);
     }).catch((e) => { if (my === request) { $('none').textContent = '불러오지 못했습니다 (' + e.message + ')'; } });
   }
 
@@ -639,12 +665,11 @@
     $('browse').className = 'quiet fly';
     dive(cur);
     openPlayer(it);
-    fly(800, inOut).then(() => {
+    fly(800, DIVE).then(() => {
       $('player').style.opacity = 1;
       return wait(220);
     }).then(() => {
       $('browse').style.visibility = 'hidden';
-      run(false);
       busy = false;
       showBar();
     });
@@ -654,12 +679,12 @@
     $('browse').style.visibility = '';
     if (cur.img) { draw(cur); } // 이어보기 위치를 새로 그린다
     look(cur);
-    run(true);
     setTimeout(() => { $('browse').className = 'quiet'; }, 220);
-    return fly(700, inOut).then(() => {
+    return fly(700, DIVE).then(() => {
       setMode('wall');
       busy = false;
       paint();
+      pump();
     });
   }
 
@@ -682,7 +707,7 @@
     if (!cur) {
       if (k === 'ok' && $('msg').textContent) {
         busy = true;
-        openHome().then(() => { busy = false; });
+        openHome().then(() => (cur ? fly(700, LAND) : null)).then(() => { busy = false; });
       }
       return;
     }
@@ -1339,7 +1364,6 @@
   font.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css';
   document.head.appendChild(font);
 
-  run(true);
   // 첫 목록이 준비될 때까지 인트로(main.html)를 보여준다. 아무 버튼이나 누르면 기다리지 않고 넘어간다.
   const minimum = new Promise((r) => { skipIntro = r; wait(Math.max(0, 1700 - performance.now() + (window.zzkIntro || 0))).then(r); });
   // 서비스가 끝내 응답하지 않아도 오류와 재시도 방법을 보여준다.
@@ -1347,13 +1371,12 @@
   Promise.all([listed, minimum]).then(() => {
     skipIntro = null;
     dark = false;
-    run(true);
     $('intro').className = 'gone';
     // 가운데에서 가까운 화면부터 켜진다.
     all().forEach((p) => {
-      setTimeout(() => { p.o.el.classList.remove('dark'); }, 280 + Math.min(900, Math.hypot((p.a - HOME) * 20, p.y - H / 2) * 0.8));
+      setTimeout(() => { p.o.el.classList.remove('dark'); }, 280 + Math.min(900, Math.hypot(p.a * 64 - goal.yaw * 64, p.y - H / 2) * 0.8));
     });
-    return fly(1700, out);
+    return fly(1500, LAND);
   }).then(() => {
     $('intro').style.display = 'none';
     setMode('wall');
