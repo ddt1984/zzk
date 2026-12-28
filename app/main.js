@@ -89,17 +89,9 @@
   const FAR = 1600; // 고를 때의 거리
   const NEAR = 4; // 고른 화면이 앞으로 나온 거리
   const AHEAD = 11; // 그림을 미리 받아 둘 앞쪽 칸 수
-  const big = (y) => [0, y + 179, 620, 358];
-  const small = (row, down) => [-160, 160].map((x) => [x, row * 189 + 84.5 + (down || 0), 300, 169]);
-  // 칸의 배치. 첫 자리가 가장 앞선 방송이라 가운데에 둔다.
-  const FORM = {
-    A: [big(378), big(0), big(756)],
-    B: [big(378), big(0)].concat(small(4), small(5)),
-    C: [big(0), big(756)].concat(small(2), small(3)),
-    D: [big(378), big(756)].concat(small(0), small(1)),
-    1: [big(378)], 2: [big(189), big(567)],
-    4: [big(94), big(472)].concat(small(4, 94)), 5: [big(189)].concat(small(3), small(4))
-  };
+  const spot = (y) => [0, y + 179, 620, 358];
+  // 한 칸에 놓이는 화면 수에 따른 자리. 첫 자리가 가장 앞선 방송이라 가운데에 둔다.
+  const FORM = { 1: [spot(378)], 2: [spot(189), spot(567)], 3: [spot(378), spot(0), spot(756)] };
   let mode = 'wall'; // wall, menu, search
   let busy = true; // 화면이 날아가는 동안에는 리모컨을 받지 않는다
   let src = null; // 보고 있는 목록
@@ -164,7 +156,7 @@
   const keyOf = (it) => it.vod || it.id;
   // skip: 이미 앞에 나와서 다시 보여주지 않을 것
   function section(name, list, next, skip) {
-    const sec = { name: name, items: [], next: next || null, seen: skip || {}, at: 0, block: 0, busy: false, plan: null };
+    const sec = { name: name, items: [], next: next || null, seen: skip || {}, at: 0, block: 0, busy: false };
     add(sec, list);
     return sec;
   }
@@ -175,23 +167,10 @@
       sec.items.push(it);
     });
   }
-  // 방송 중인 채널은 큰 화면으로 앞에, 쉬는 채널은 뒤쪽 칸의 작은 화면에 섞는다.
-  function channels(name, list) {
-    const on = list.filter((i) => i.live);
-    const off = list.filter((i) => !i.live);
-    const mixed = [];
-    const plan = [];
-    while (on.length || off.length) {
-      const part = on.length > 2 * Math.ceil(off.length / 4) ? on.splice(0, 3) : on.splice(0, 2).concat(off.splice(0, 4));
-      plan.push([0, 1, 2, 'A', 4, 5, 'B'][part.length]);
-      part.forEach((i) => mixed.push(i));
-    }
-    const sec = section(name, mixed);
-    sec.plan = plan;
-    return sec;
-  }
+  // 방송 중인 채널을 앞에, 쉬는 채널을 뒤에 둔다.
+  const channels = (name, list) => section(name, list.filter((i) => i.live).concat(list.filter((i) => !i.live)));
   const source = (title, sections) => ({ title: title, sections: sections.filter((s) => s.items.length), blocks: [], si: 0, at: null });
-  const signature = (s) => (s.sections[0].plan ? s.sections[0].items.map((i) => i.id + !!i.live).join() : '');
+  const signature = (s) => (s.sections[0].next ? '' : s.sections[0].items.map((i) => i.id + !!i.live).join());
   function loadHome() {
     favsChanged = false;
     return Promise.all([favorites(), firstPage(popular(null))]).then((r) => {
@@ -216,11 +195,11 @@
       const sec = s.sections[s.si];
       const left = sec.items.length - sec.at;
       if (left < PAGE) { fetchMore(s, sec); }
-      if (s.blocks.length > upto || sec.next && left < 6) { return; }
+      if (s.blocks.length > upto || sec.next && left < 3) { return; }
       if (!left) { s.si++; continue; }
-      const form = sec.plan ? sec.plan[sec.block] : left === 3 ? 'A' : left < 6 ? left : 'AACABD'[sec.block % 6];
-      s.blocks.push({ label: sec.block ? '' : sec.name, spots: FORM[form].map((q, i) => ({ q: q, item: sec.items[sec.at + i] })) });
-      sec.at += FORM[form].length;
+      const form = FORM[Math.min(3, left)];
+      s.blocks.push({ label: sec.block ? '' : sec.name, spots: form.map((q, i) => ({ q: q, item: sec.items[sec.at + i] })) });
+      sec.at += form.length;
       sec.block++;
     }
   }
