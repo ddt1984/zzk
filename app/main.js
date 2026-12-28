@@ -17,7 +17,7 @@
   function write(key, v) { localStorage.setItem('zzk.' + key, JSON.stringify(v)); }
   let favs = read('favs', []); // [{id, name, image}]
   let quality = read('quality', 1080);
-  let chatMode = read('chat', 'side');
+  let chatMode = 'off'; // 고른 그림이 그대로 방송으로 이어지도록 채팅은 켤 때만 나온다
   const isFav = (id) => favs.some((f) => f.id === id);
 
   // ---------- API ----------
@@ -87,6 +87,8 @@
   const H = 1114; // 큰 화면 3줄의 높이
   const EYE = 1000; // style.css의 perspective와 같아야 한다
   const FAR = 1600; // 고를 때의 거리
+  const NEAR = 4; // 고른 화면이 앞으로 나온 거리
+  const AHEAD = 11; // 그림을 미리 받아 둘 앞쪽 칸 수
   const big = (y) => [0, y + 179, 620, 358];
   const small = (row, down) => [-160, 160].map((x) => [x, row * 189 + 84.5 + (down || 0), 300, 169]);
   // 칸의 배치. 첫 자리가 가장 앞선 방송이라 가운데에 둔다.
@@ -107,7 +109,7 @@
   let cur = null; // 고른 화면
   let request = 0; // 늦게 도착한 응답을 버리기 위한 번호
   let favsChanged = false;
-  const mounted = new Map(); // 칸 번호 -> 화면들
+  const mounted = new Map(); // 칸 번호 -> {o, list: 화면들}
 
   function el(cls, text) {
     const d = document.createElement('div');
@@ -223,82 +225,11 @@
     }
   }
 
-  // ---------- 화면 만들기 ----------
-  const pool = { big: [], small: [] };
-  let jobs = []; // 그림이 도착한 화면. 한꺼번에 그리면 TV에서 멈추므로 한 장씩 그린다.
-  function node(kind) {
-    const old = pool[kind].pop();
-    if (old) { return old; }
-    const o = { kind: kind, el: el('p'), pic: document.createElement('canvas'), ref: document.createElement('canvas'), tag: el('tag') };
-    o.pic.className = 'pic';
-    o.pic.width = kind === 'big' ? 480 : 320;
-    o.pic.height = kind === 'big' ? 270 : 180;
-    o.ref.className = 'ref';
-    o.ref.width = 160;
-    o.ref.height = 90;
-    const box = o.el.appendChild(el('in'));
-    [o.pic, el('edge'), o.ref].forEach((x) => box.appendChild(x));
-    o.el.appendChild(o.tag);
-    $('ring').appendChild(o.el);
-    return o;
-  }
-  // 화면마다 앞뒤 위치를 조금씩 다르게 한다. 같은 자리는 항상 같은 값이다.
-  const scatter = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
-  function mount(n) {
-    const b = src.blocks[n];
-    const top = b.spots.reduce((m, s) => (s.q[1] - s.q[3] / 2 < m.q[1] - m.q[3] / 2 ? s : m));
-    mounted.set(n, b.spots.map((s, i) => {
-      const q = s.q;
-      const wide = q[2] > 400;
-      const p = {
-        b: n, i: i, item: s.item, x: n * 640 + q[0], y: q[1], w: q[2], h: q[3], wide: wide,
-        a: (n + q[0] / 640) * BEND, z: wide ? scatter(n, i + 21) * 60 : 30 + scatter(n, i + 22) * 170,
-        floor: q[1] + q[3] / 2 > H - 5, img: null, dead: false, on: false
-      };
-      const o = p.o = node(wide ? 'big' : 'small');
-      o.el.className = 'p wait ' + o.kind + (dark ? ' dark' : '');
-      o.el.style.cssText = '--pop:' + (p.z + (wide ? 90 : 150)) + 'px;width:' + p.w + 'px;height:' + p.h + 'px;left:' + -p.w / 2 + 'px;top:' + (p.y - H / 2 - p.h / 2) +
-        'px;transform:rotateY(' + -p.a + 'deg) translateZ(' + -(RAD + p.z) + 'px)';
-      o.ref.style.display = p.floor ? '' : 'none';
-      o.ref.getContext('2d').clearRect(0, 0, 160, 90);
-      o.tag.textContent = s === top ? b.label : '';
-      draw(p);
-      loadPicture(p);
-      return p;
-    }));
-  }
-  function unmount(n) {
-    mounted.get(n).forEach((p) => {
-      p.dead = true;
-      p.img = null;
-      p.o.el.style.visibility = 'hidden';
-      pool[p.o.kind].push(p.o);
-    });
-    mounted.delete(n);
-  }
-  function clearWall() { Array.from(mounted.keys()).forEach(unmount); jobs = []; }
-  // also: 지금 지나가는 중이라 함께 남겨 둘 칸
-  function wrapWindow(also) {
-    const c = goal.yaw / BEND;
-    const lo = Math.max(0, Math.floor(Math.min(c, also === undefined ? c : also) - 4));
-    const hi = Math.ceil(Math.max(c, also === undefined ? c : also) + 4);
-    wrapped = c;
-    grow(src, hi);
-    Array.from(mounted.keys()).forEach((n) => { if (n < lo || n > hi) { unmount(n); } });
-    for (let n = lo; n <= hi && n < src.blocks.length; n++) { if (!mounted.has(n)) { mount(n); } }
-  }
-  function all() {
-    const list = [];
-    mounted.forEach((l) => l.forEach((p) => list.push(p)));
-    return list;
-  }
-
-  function fetchImage(url) {
-    if (!url) { return Promise.reject(new Error('그림 없음')); }
-    const img = new Image();
-    img.src = url;
-    return img.decode().then(() => img);
-  }
+  // ---------- 썸네일 미리 받기 ----------
+  // 앞으로 나올 화면의 그림을 미리 받아 풀어 둔다. 멀어진 것은 버려 메모리를 아낀다.
+  const pics = new Map(); // 방송 -> {bmp, face}
+  let waiting = [];
+  let loads = 0;
   const channelOnly = (it) => it.viewers === undefined && !it.vod;
   // 채널에는 방송 그림이 없으므로 가장 최근의 지난 방송 그림을 쓴다. 없으면 프로필을 그린다.
   function shotOf(it) {
@@ -311,82 +242,202 @@
     }
     return it.shot;
   }
-  function loadPicture(p) {
-    shotOf(p.item).then((url) => (p.dead ? null : fetchImage(url))).catch(() => {
-      p.face = true;
-      return p.dead ? null : fetchImage(faceUrl(p.item.image));
-    }).catch(() => null).then((img) => {
-      if (p.dead) { return; }
-      p.img = img;
-      jobs.push(p);
-      pump();
+  function getBlob(url) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('GET', url);
+      x.responseType = 'blob';
+      x.timeout = 8000;
+      x.onload = () => { if (x.status === 200) { resolve(x.response); } else { reject(new Error('HTTP ' + x.status)); } };
+      x.onerror = x.ontimeout = () => reject(new Error('연결 실패'));
+      x.send();
     });
   }
-  function draw(p) {
-    const c = p.o.pic.getContext('2d');
-    const w = p.o.pic.width;
-    const h = p.o.pic.height;
-    c.fillStyle = '#12151a';
-    c.fillRect(0, 0, w, h);
-    if (!p.img) { return; }
-    c.save();
-    if (!p.item.live && !p.item.vod) { c.filter = 'grayscale(1) brightness(.6)'; } // 쉬는 채널
-    if (p.face) {
-      c.beginPath();
-      c.arc(w / 2, h / 2, h * 0.28, 0, 7);
-      c.clip();
-      c.drawImage(p.img, w / 2 - h * 0.28, h * 0.22, h * 0.56, h * 0.56);
-    } else {
-      // 비율이 다른 그림은 넘치는 부분을 잘라 채운다.
-      const k = Math.max(w / p.img.naturalWidth, h / p.img.naturalHeight);
-      const iw = p.img.naturalWidth * k;
-      const ih = p.img.naturalHeight * k;
-      c.drawImage(p.img, (w - iw) / 2, (h - ih) / 2, iw, ih);
-    }
-    c.restore();
-    const at = p.item.vod ? savedPosition(p.item.vod) : 0;
-    if (at && p.item.duration) {
-      c.fillStyle = '#7df0c8';
-      c.fillRect(0, h - 7, w * Math.min(1, at / p.item.duration), 7);
+  const openUrl = (url) => /^https:\/\/livecloud-thumb\./.test(url || ''); // 코드로 받을 수 있게 허용된 서버
+  function getBitmap(url) {
+    if (!url) { return Promise.reject(new Error('그림 없음')); }
+    // 파일로 받으면 그림을 푸는 일이 화면을 멈추지 않는다.
+    if (openUrl(url)) { return getBlob(url).then((b) => createImageBitmap(b)); }
+    const img = new Image();
+    img.src = url;
+    return img.decode().then(() => createImageBitmap(img));
+  }
+  function loadNext() {
+    while (loads < 4 && waiting.length && !current) {
+      const it = waiting.shift();
+      const e = pics.get(it);
+      if (!e || e.asked) { continue; }
+      e.asked = true;
+      loads++;
+      shotOf(it).then(getBitmap).then((b) => ({ bmp: b, face: false }))
+        .catch(() => getBitmap(faceUrl(it.image)).then((b) => ({ bmp: b, face: true })))
+        .catch(() => null).then((r) => {
+          loads--;
+          if (r && pics.get(it) === e) {
+            e.bmp = r.bmp;
+            e.face = r.face;
+            all().forEach((p) => { if (p.item === it) { jobs.push(p); } });
+            pump();
+          } else if (r) { r.bmp.close(); }
+          loadNext();
+        });
     }
   }
-  // 바닥에 비친 모습
-  function reflect(o) {
-    const c = o.ref.getContext('2d');
+  function preload() {
+    const c = Math.round(goal.yaw / BEND);
+    const near = src.blocks.slice(Math.max(0, c - 5), c + AHEAD).map((b, i) => ({ b: b, far: Math.abs(i + Math.max(0, c - 5) - c) }));
+    near.sort((m, n) => m.far - n.far); // 가까운 것부터 받는다
+    const keep = new Set();
+    near.forEach((x) => x.b.spots.forEach((s) => keep.add(s.item)));
+    pics.forEach((e, it) => { if (!keep.has(it)) { if (e.bmp) { e.bmp.close(); } pics.delete(it); } });
+    keep.forEach((it) => { if (!pics.has(it)) { pics.set(it, { bmp: null, face: false }); } });
+    waiting = Array.from(keep).filter((it) => !pics.get(it).asked);
+    loadNext();
+  }
+
+  // ---------- 화면 만들기 ----------
+  // 한 칸(세로 한 줄)을 그림 한 장으로 만든다. TV가 움직일 조각이 적어야 부드럽다.
+  // 고른 화면만 따로 밝은 그림(#spot)을 앞에 둔다.
+  const TALL = H + 176; // 바닥에 비친 모습까지의 높이
+  const SCALE = 0.7; // 칸 그림의 해상도
+  const pool = [];
+  let jobs = []; // 그림이 도착한 화면. 한꺼번에 그리면 TV에서 멈추므로 한 장씩 그린다.
+  const turn = (n, near) => 'rotateY(' + -n * BEND + 'deg) translateZ(' + (near - RAD) + 'px)';
+  function mount(n) {
+    const b = src.blocks[n];
+    let o = pool.pop();
+    if (!o) {
+      o = { el: el(''), pic: document.createElement('canvas'), tag: el('tag') };
+      o.pic.width = 640 * SCALE;
+      o.pic.height = Math.round(TALL * SCALE);
+      o.el.appendChild(o.pic);
+      o.el.appendChild(o.tag);
+      $('ring').appendChild(o.el);
+    }
+    const c = o.pic.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, o.pic.width, o.pic.height);
+    c.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    const list = b.spots.map((s, i) => ({ b: n, i: i, o: o, item: s.item, x: n * 640 + s.q[0], left: s.q[0], y: s.q[1], w: s.q[2], h: s.q[3], dead: false }));
+    list.forEach(drawIn);
+    o.tag.textContent = b.label;
+    o.tag.style.top = Math.min.apply(null, list.map((p) => p.y - p.h / 2)) - 70 + 'px';
+    o.el.className = 'col' + (dark ? ' dark' : '');
+    o.el.style.transform = turn(n, 0);
+    o.el.style.visibility = '';
+    mounted.set(n, { o: o, list: list });
+  }
+  function unmount(n) {
+    const m = mounted.get(n);
+    m.list.forEach((p) => { p.dead = true; });
+    m.o.el.style.visibility = 'hidden';
+    pool.push(m.o);
+    mounted.delete(n);
+  }
+  function clearWall() { Array.from(mounted.keys()).forEach(unmount); jobs = []; }
+  // also: 지금 지나가는 중이라 함께 남겨 둘 칸
+  function wrapWindow(also) {
+    const c = goal.yaw / BEND;
+    const lo = Math.max(0, Math.floor(Math.min(c, also === undefined ? c : also) - 4));
+    const hi = Math.ceil(Math.max(c, also === undefined ? c : also) + 5);
+    wrapped = c;
+    grow(src, hi + AHEAD);
+    Array.from(mounted.keys()).forEach((n) => { if (n < lo || n > hi) { unmount(n); } });
+    for (let n = lo; n <= hi && n < src.blocks.length; n++) { if (!mounted.has(n)) { mount(n); } }
+    preload();
+  }
+  function all() {
+    const list = [];
+    mounted.forEach((m) => m.list.forEach((p) => list.push(p)));
+    return list;
+  }
+
+  function drawItem(c, it, x, y, w, h, light) {
+    c.fillStyle = light < 1 ? '#0b0d11' : '#12151a';
+    c.fillRect(x, y, w, h);
+    const e = pics.get(it);
+    if (!e || !e.bmp) { return; }
+    const b = e.bmp;
     c.save();
-    c.clearRect(0, 0, 160, 90);
-    c.translate(0, 90);
+    c.globalAlpha = light;
+    if (!it.live && !it.vod) { c.filter = 'grayscale(1) brightness(.6)'; } // 쉬는 채널
+    if (e.face) {
+      const r = h * 0.28;
+      c.beginPath();
+      c.arc(x + w / 2, y + h / 2, r, 0, 7);
+      c.clip();
+      c.drawImage(b, x + w / 2 - r, y + h / 2 - r, r * 2, r * 2);
+    } else {
+      // 비율이 다른 그림은 넘치는 부분을 잘라 채운다.
+      const k = Math.max(w / b.width, h / b.height);
+      c.drawImage(b, (b.width - w / k) / 2, (b.height - h / k) / 2, w / k, h / k, x, y, w, h);
+    }
+    c.restore();
+    const at = it.vod ? savedPosition(it.vod) : 0;
+    if (at && it.duration) {
+      c.fillStyle = '#7df0c8';
+      c.fillRect(x, y + h * 0.975, w * Math.min(1, at / it.duration), h * 0.025);
+    }
+  }
+  function drawIn(p) {
+    const c = p.o.pic.getContext('2d');
+    const x = 320 + p.left - p.w / 2;
+    drawItem(c, p.item, x, p.y - p.h / 2, p.w, p.h, 0.5);
+    if (p.y + p.h / 2 < H - 5) { return; }
+    // 바닥에 비친 모습
+    const top = H + 14;
+    c.save();
+    c.beginPath();
+    c.rect(x, top, p.w, TALL - top);
+    c.clip();
+    c.clearRect(x, top, p.w, TALL - top);
+    c.save();
+    c.translate(0, top + p.h);
     c.scale(1, -1);
-    c.drawImage(o.pic, 0, 0, 160, 90);
+    drawItem(c, p.item, x, 0, p.w, p.h, 0.16);
     c.restore();
-    c.save();
-    c.globalCompositeOperation = 'destination-in';
-    const g = c.createLinearGradient(0, 0, 0, 90);
-    g.addColorStop(0, 'rgba(0,0,0,.9)');
-    g.addColorStop(0.6, 'rgba(0,0,0,0)');
+    c.globalCompositeOperation = 'destination-out';
+    const g = c.createLinearGradient(0, top, 0, TALL);
+    g.addColorStop(0, 'rgba(0,0,0,.2)');
+    g.addColorStop(1, 'rgba(0,0,0,1)');
     c.fillStyle = g;
-    c.fillRect(0, 0, 160, 90);
+    c.fillRect(x, top, p.w, TALL - top);
     c.restore();
+  }
+  // 고른 화면. 옆 화면과 겹치지 않도록 크기는 그대로 두고 밝기와 테두리로 알린다.
+  function paintSpot() {
+    const s = $('spot');
+    if (!cur) { s.style.visibility = 'hidden'; return; }
+    s.style.width = cur.w + 'px';
+    s.style.height = cur.h + 'px';
+    s.style.left = -cur.w / 2 + 'px';
+    s.style.top = -cur.h / 2 + 'px';
+    s.style.transform = turn(cur.b, NEAR) + ' translate(' + cur.left + 'px,' + (cur.y - H / 2) + 'px)';
+    s.style.visibility = '';
+    drawItem($('spotpic').getContext('2d'), cur.item, 0, 0, 480, 270, 1);
   }
 
   // ---------- 카메라 ----------
   // 움직임은 모두 CSS transition에 맡긴다. 그림을 그리느라 코드가 바빠도 TV에서 끊기지 않는다.
-  const goal = { yaw: 0, y: 0, d: 2700 };
+  const goal = { yaw: 0, x: 0, y: 0, d: 2700 };
   const GLIDE = 'cubic-bezier(.2,.6,.25,1)';
   const LAND = 'cubic-bezier(.16,.9,.3,1)';
   const DIVE = 'cubic-bezier(.76,0,.24,1)';
   let view = 0; // 보이는 칸 중 맨 왼쪽
   let glideEnd = 0; // 옆으로 움직이는 것이 끝나는 때
+  let glideAt = 0;
+  let easeTimer = null;
   let wrapTimer = null;
   let wrapped = 0; // 칸을 마지막으로 만들었을 때의 가운데
   let dark = true; // 인트로가 끝날 때까지 새로 만든 화면은 꺼 둔다
   function place(ms, ease) {
     const ring = $('ring');
     ring.style.transition = ms ? 'transform ' + ms + 'ms ' + ease : 'none';
-    ring.style.transform = 'translate3d(0,' + goal.y + 'px,' + (EYE - goal.d + RAD) + 'px) rotateY(' + goal.yaw + 'deg)';
+    ring.style.transform = 'translate3d(' + goal.x + 'px,' + goal.y + 'px,' + (EYE - goal.d + RAD) + 'px) rotateY(' + goal.yaw + 'deg)';
     if (!ms) { ring.getBoundingClientRect(); } // 다음 움직임이 이 자리에서 시작하게 한다
   }
   function fly(ms, ease) {
+    clearTimeout(easeTimer);
     place(ms, ease);
     return wait(ms + 30);
   }
@@ -398,13 +449,14 @@
     if (src.si >= src.sections.length) { view = Math.min(view, n - COLS); } // 목록의 끝
     view = Math.max(0, view);
     goal.yaw = (Math.min(n, COLS) - 1 + view * 2) / 2 * BEND;
-    goal.y = 0;
+    goal.x = goal.y = 0;
     goal.d = FAR;
   }
   function dive(p) {
-    goal.yaw = p.a;
+    goal.yaw = p.b * BEND;
+    goal.x = -p.left;
     goal.y = -(p.y - H / 2) + 28; // 28: 화면 가운데(540)와 #ring의 top 차이
-    goal.d = EYE * p.w * (p.wide ? 1 : 1.25) / 1920 + (p.wide ? 90 : 150);
+    goal.d = EYE * p.w / 1920 + NEAR;
   }
   // 도착한 그림을 한 장씩 그린다. 방송을 보는 동안에는 쉰다.
   let pumping = false;
@@ -416,13 +468,11 @@
       if (!jobs.length || current) { pumping = false; return; }
       // 움직이는 동안에는 보이는 화면만 그린다.
       const moving = glideEnd - Date.now();
-      const i = moving > 0 ? jobs.findIndex((x) => !x.dead && Math.abs(x.a - goal.yaw) < 2.6 * BEND) : 0;
+      const i = moving > 0 ? jobs.findIndex((x) => !x.dead && Math.abs(x.b * BEND - goal.yaw) < 2.6 * BEND) : 0;
       if (i < 0) { setTimeout(next, moving); return; }
       const p = jobs.splice(i, 1)[0];
-      draw(p);
-      if (p.floor) { reflect(p.o); }
-      p.o.el.classList.remove('wait');
-      if (p === cur) { light(p); }
+      drawIn(p);
+      if (p === cur) { paintSpot(); light(p); }
       setTimeout(next, 30);
     };
     requestAnimationFrame(next);
@@ -436,8 +486,9 @@
   function light(p) {
     clearTimeout(lightTimer);
     lightTimer = setTimeout(() => {
-      if (p !== cur || p.dead || current || !p.img) { return; }
-      if (p.item.wide) { new Image().src = p.item.wide; } // 들어갈 때 쓸 큰 그림을 미리 받는다
+      const e = pics.get(p.item);
+      if (p !== cur || p.dead || current || !e || !e.bmp) { return; }
+      loadWide(p.item);
       if (lit === p.item) { return; }
       lit = p.item;
       const boxes = document.querySelectorAll('.air');
@@ -445,7 +496,7 @@
       const c = boxes[air].getContext('2d');
       c.globalCompositeOperation = 'source-over';
       c.clearRect(0, 0, 96, 54);
-      c.drawImage(p.o.pic, 0, 0, 6, 4);
+      c.drawImage(e.bmp, 0, 0, 6, 4);
       c.drawImage(boxes[air], 0.5, 0.5, 5, 3, 0, 0, 96, 54);
       c.globalCompositeOperation = 'destination-in';
       const g = c.createRadialGradient(48, 25, 0, 48, 25, 46);
@@ -455,7 +506,16 @@
       c.fillRect(0, 0, 96, 54);
       boxes[air].style.opacity = 0.3;
       boxes[1 - air].style.opacity = 0;
-    }, 450);
+    }, 700);
+  }
+  // 들어갈 때 쓸 큰 그림을 미리 받는다. 라이브 그림은 5초면 만료되므로 직접 들고 있는다.
+  let wide = { item: null, url: '' };
+  function loadWide(it) {
+    if (wide.item === it || !it.wide) { return; }
+    if (wide.url) { URL.revokeObjectURL(wide.url); }
+    const mine = wide = { item: it, url: '' };
+    if (!openUrl(it.wide)) { new Image().src = it.wide; return; }
+    getBlob(it.wide).then((b) => { if (wide === mine) { mine.url = URL.createObjectURL(b); } }).catch(() => {});
   }
   function describe(it) {
     if (it.vod) {
@@ -466,7 +526,7 @@
     return [it.category, it.viewers === undefined ? '' : it.viewers.toLocaleString() + '명 시청 중'].filter(Boolean).join('  ·  ');
   }
   function paint() {
-    all().forEach((p) => { if (p.on !== (p === cur)) { p.on = p === cur; p.o.el.classList.toggle('on', p.on); } });
+    paintSpot();
     $('where').textContent = src ? src.title : '';
     $('title').textContent = '';
     $('meta').textContent = '';
@@ -503,7 +563,14 @@
     cur = p;
     look(p);
     if (goal.yaw !== before && !busy) {
-      place(450, GLIDE);
+      // 누르고 있으면 일정한 빠르기로 흐르다가 손을 떼면 부드럽게 멈춘다.
+      const gap = Date.now() - glideAt;
+      glideAt = Date.now();
+      clearTimeout(easeTimer);
+      if (gap < 400) {
+        place(gap * 2, 'linear');
+        easeTimer = setTimeout(() => { if (!busy && !current) { place(450, GLIDE); } }, gap * 1.5);
+      } else { place(450, GLIDE); }
       // 새 칸은 멈춘 뒤에 만든다. 계속 넘기고 있어 여유가 줄었을 때만 바로 만든다.
       glideEnd = Date.now() + 470;
       clearTimeout(wrapTimer);
@@ -521,7 +588,7 @@
     if (from !== undefined) { view = Math.max(0, at.b - 1); }
     goal.yaw = Math.max(at.b, 1.5) * BEND;
     wrapWindow();
-    const l = mounted.get(at.b) || mounted.get(0);
+    const l = (mounted.get(at.b) || mounted.get(0) || {}).list;
     if (!l) { paint(); return; }
     cur = l[at.i] || l[0];
     look(cur);
@@ -552,7 +619,7 @@
     view = 0;
     goal.yaw = 0;
     wrapWindow(from);
-    cur = mounted.get(0)[0];
+    cur = mounted.get(0).list[0];
     look(cur);
     paint();
     fly(500 + from * 90, LAND).then(() => { wrapWindow(); busy = false; refresh(true); });
@@ -677,7 +744,8 @@
   function leave() {
     busy = true;
     $('browse').style.visibility = '';
-    if (cur.img) { draw(cur); } // 이어보기 위치를 새로 그린다
+    drawIn(cur); // 이어보기 위치를 새로 그린다
+    paintSpot();
     look(cur);
     setTimeout(() => { $('browse').className = 'quiet'; }, 220);
     return fly(700, DIVE).then(() => {
@@ -685,6 +753,7 @@
       busy = false;
       paint();
       pump();
+      loadNext();
     });
   }
 
@@ -877,7 +946,6 @@
   function nextChatMode() {
     const names = Object.keys(CHAT_MODES);
     chatMode = names[(names.indexOf(chatMode) + 1) % names.length];
-    write('chat', chatMode);
     layoutChat();
     if (chatMode === 'off') { closeChat(); } else if (!current.vod) { openChat(current.chatId); } else if (!replay) { openReplayChat(current.vod); }
   }
@@ -929,6 +997,7 @@
 
   function openPlayer(it) {
     current = it;
+    chatMode = 'off';
     retries = 0;
     btn = 0;
     onSeek = !!it.vod;
@@ -939,7 +1008,7 @@
     lastTime = it.vod ? savedPosition(it.vod) : 0;
     layoutChat();
     $('player').style.display = 'block';
-    setImage($('player'), it.wide || it.thumb); // 재생이 시작될 때까지 보여줄 그림
+    setImage($('player'), wide.item === it && wide.url || it.wide || it.thumb); // 재생이 시작될 때까지 보여줄 그림
     if (it.vod) { openReplayChat(it.vod); }
     setImage($('pface'), it.image);
     $('ptitle').textContent = it.title;
@@ -1373,9 +1442,10 @@
     dark = false;
     $('intro').className = 'gone';
     // 가운데에서 가까운 화면부터 켜진다.
-    all().forEach((p) => {
-      setTimeout(() => { p.o.el.classList.remove('dark'); }, 280 + Math.min(900, Math.hypot(p.a * 64 - goal.yaw * 64, p.y - H / 2) * 0.8));
+    mounted.forEach((m, n) => {
+      setTimeout(() => { m.o.el.classList.remove('dark'); }, 280 + Math.abs(n - goal.yaw / BEND) * 260);
     });
+    setTimeout(() => { $('spot').className = ''; }, 1000);
     return fly(1500, LAND);
   }).then(() => {
     $('intro').style.display = 'none';
