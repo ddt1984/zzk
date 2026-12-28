@@ -5,64 +5,50 @@
 html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:var(--ink);color:var(--text);font-family:Pretendard,"SamsungOneKorean","Malgun Gothic",sans-serif;letter-spacing:-.01em}
 .face{flex:none;border-radius:50%;background:var(--line) center/cover no-repeat}
 
-/* 배경: 선택한 방송 */
-#browse,#back,#shade{position:absolute;left:0;top:0;width:1920px;height:1080px}
-.shot{position:absolute;right:0;top:0;width:1280px;height:720px;background:center/cover no-repeat;opacity:0;transition:opacity .5s}
-.shot.on{opacity:.85}
-.deep #back{visibility:hidden}
-#shade{background:linear-gradient(90deg,var(--ink) 34%,rgba(15,14,23,.72) 52%,rgba(15,14,23,0) 82%),linear-gradient(0deg,var(--ink) 36%,rgba(15,14,23,.55) 54%,rgba(15,14,23,0) 76%),linear-gradient(180deg,rgba(15,14,23,.94) 4%,rgba(15,14,23,.7) 9%,rgba(15,14,23,0) 19%)}
-
-/* 상단 */
-#top{position:absolute;left:0;top:0;width:1920px;height:124px;padding:0 80px;display:flex;align-items:center}
-#logo{flex:none;margin-right:44px}
-#tabs{display:flex}
-.tab{font-size:30px;font-weight:600;padding:12px 28px;margin-right:6px;border-radius:36px;color:var(--dim)}
-.tab.on{color:var(--text)}
-.tab.on:after{content:"";display:block;width:24px;height:4px;margin:6px auto -10px;border-radius:2px;background:var(--mint)}
-.tab.focus{background:var(--text);color:var(--ink)}
-.tab.focus:after{background:var(--ink)}
-#sub{margin-left:22px;font-size:28px;font-weight:600;color:var(--mint);white-space:nowrap}
-#q{display:none;margin-left:22px;width:560px;height:64px;font:500 28px Pretendard,sans-serif;padding:0 30px;color:var(--text);background:rgba(52,50,74,.75);border:3px solid transparent;border-radius:32px;outline:none}
-#q::placeholder{color:var(--dim)}
-#q:focus{border-color:var(--text)}
-
-/* 대표 화면과 목록 */
-#view{position:absolute;left:0;top:124px;width:1920px;height:956px;overflow:hidden}
-#page{will-change:transform;transition:transform .14s ease-out}
-/* 선택한 줄은 항상 같은 높이라서 테두리 하나만 좌우로 옮긴다. 카드는 다시 그리지 않는다. */
-#ring{position:absolute;z-index:1;left:71px;top:377px;width:434px;height:252px;border:6px solid var(--text);border-radius:23px;box-shadow:0 14px 34px rgba(0,0,0,.5);will-change:transform;transition:transform .1s ease-out}
-#ring.none{visibility:hidden}
-#hero{height:386px;padding:34px 80px 0;}
-.deep #hero{visibility:hidden}
-#hero.none{visibility:hidden}
-#hbadge{display:inline-block;font-size:24px;font-weight:700;padding:7px 16px;border-radius:8px;background:var(--panel)}
-#hbadge.live{background:var(--live)}
-#htitle{width:1000px;margin:20px 0 22px;font-size:58px;font-weight:800;line-height:1.22;letter-spacing:-.03em;max-height:142px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:keep-all;overflow-wrap:break-word;overflow-wrap:anywhere}
-#hmeta{display:flex;align-items:center;font-size:28px}
-#hface{width:56px;height:56px;margin-right:18px}
-#hname{font-weight:700;margin-right:18px}
-#hsub{color:var(--dim)}
-#grid{padding:0 80px;display:grid;grid-template-columns:repeat(4,416px);grid-gap:30px 32px}
-.card,.skel{height:348px;contain:layout paint style}
-.thumb{position:relative;width:416px;height:234px;border-radius:16px;overflow:hidden;background:var(--panel) center/cover no-repeat}
-.card .big{position:absolute;left:143px;top:52px;width:130px;height:130px;opacity:.75}
-.badge{position:absolute;left:12px;bottom:12px;font-size:20px;font-weight:700;padding:5px 11px;border-radius:7px;background:rgba(15,14,23,.85)}
-.badge.live{background:var(--live)}
-.seen{position:absolute;left:0;bottom:0;height:6px;background:var(--mint)}
-.meta{display:flex;align-items:center;margin-top:18px}
-.meta .face{width:52px;height:52px;margin-right:14px}
-.words{flex:1;min-width:0}
-.t,.c{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.t{font-size:26px;font-weight:600;line-height:1.35;color:#dedbe9}
-.c{font-size:22px;line-height:1.4;color:var(--dim)}
-.c.fav:after{content:" ★";color:var(--gold)}
-.skel .thumb{animation:breathe 1.4s infinite alternate}
-.skel:after{content:"";display:block;width:270px;height:22px;margin-top:26px;border-radius:8px;background:var(--panel)}
-@keyframes breathe{from{opacity:1}to{opacity:.45}}
-#msg{position:absolute;left:0;top:500px;width:1920px;text-align:center;font-size:34px;font-weight:600;line-height:1.6;color:var(--dim);pointer-events:none;white-space:pre-line}
+/* 목록: 떠 있는 화면들. 색은 거의 검정이고 고른 방송의 빛만 번진다. */
+#browse{position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden;background:#050608;color:#f4f6f8;word-break:keep-all}
+.air{position:absolute;left:0;top:0;width:1920px;height:1080px;opacity:0;transition:opacity 1.4s}
+#space{position:absolute;left:0;top:0;width:1920px;height:1080px;perspective:1000px;perspective-origin:50% 50%;transition:opacity .3s}
+#ring{position:absolute;left:960px;top:490px;width:0;height:0;transform-style:preserve-3d;will-change:transform}
+.p{position:absolute;transform-style:preserve-3d}
+.in{position:absolute;left:0;top:0;width:100%;height:100%;transition:transform .35s cubic-bezier(.2,.7,.2,1),opacity .4s}
+#ring .pic{position:absolute;left:0;top:0;width:100%;height:100%;border-radius:5px;opacity:.5;transition:opacity .4s}
+.edge{position:absolute;left:-5px;top:-5px;right:-5px;bottom:-5px;border:2px solid #fff;border-radius:9px;visibility:hidden}
+.ref{position:absolute;left:0;top:100%;width:100%;height:100%;margin-top:14px;opacity:.3;transition:opacity .45s}
+.tag{position:absolute;left:4px;bottom:100%;margin-bottom:18px;font-size:40px;font-weight:700;white-space:nowrap;transition:opacity .45s}
+#ring .wait .pic{opacity:.3}
+.on .in{transform:translateZ(var(--pop))}
+.small.on .in{transform:translateZ(var(--pop)) scale(1.25)}
+#ring .on .pic{opacity:1}
+.on .edge{visibility:inherit}
+#ring .dark .pic,.dark .ref,.dark .tag{opacity:0}
+.dark .edge,.fly .edge{visibility:hidden}
+.fly .p:not(.on) .in{opacity:0;transition:opacity .3s .35s}
+#floor{position:absolute;left:0;bottom:0;width:1920px;height:200px;background:linear-gradient(rgba(5,6,8,0),rgba(5,6,8,.85) 50%)}
+#logo{position:absolute;left:64px;top:44px}
+#where{position:absolute;right:64px;top:42px;font-size:27px;color:#d6dbe0}
+#cap{position:absolute;left:160px;right:160px;bottom:46px;text-align:center}
+#title{height:55px;font-size:44px;font-weight:700;line-height:55px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#meta{height:36px;margin-top:8px;font-size:27px;line-height:36px;color:#b9c0c7;white-space:nowrap}
+#meta b{margin-right:18px;font-weight:600;color:var(--mint)}
+.ui{transition:opacity .25s}
+.quiet .ui{opacity:0}
+/* 위쪽 메뉴와 검색 */
+#menu{position:absolute;left:0;top:40px;width:1920px;text-align:center;opacity:0;transform:translateY(-70px);transition:opacity .25s,transform .3s cubic-bezier(.2,.7,.2,1)}
+#menu div{display:inline-block;padding:16px 40px;border-radius:40px;font-size:32px;font-weight:600;background:#f4f6f8;color:#0a0c0f}
+.menu #menu{opacity:1;transform:none}
+.menu #space{opacity:.35}
+.menu #cap,.search #cap{opacity:0}
+.search #space{opacity:.12}
+#find{position:absolute;left:460px;top:300px;width:1000px;text-align:center;opacity:0;visibility:hidden;transition:opacity .25s}
+.search #find{opacity:1;visibility:inherit}
+#q{width:100%;padding:30px 44px;border:2px solid #59616a;border-radius:60px;outline:0;background:#0d1014;color:#f4f6f8;font:600 44px Pretendard,"SamsungOneKorean","Malgun Gothic",sans-serif}
+#q:focus{border-color:#f4f6f8}
+#none{margin-top:26px;font-size:28px;color:#b9c0c7}
+#msg{position:absolute;left:0;top:480px;width:1920px;text-align:center;font-size:34px;font-weight:600;line-height:1.6;color:#b9c0c7;white-space:pre-line}
 
 /* 플레이어 */
-#player{display:none;position:absolute;left:0;top:0;width:1920px;height:1080px;background:#000}
+#player{display:none;position:absolute;left:0;top:0;width:1920px;height:1080px;background:#000 center/cover no-repeat;opacity:0;transition:opacity .2s}
 #video{width:1920px;height:1080px}
 #pmsg{position:absolute;left:0;top:500px;width:1920px;text-align:center;font-size:32px;font-weight:600;text-shadow:0 0 12px #000}
 #pmsg.busy:before{content:"";display:block;width:64px;height:64px;margin:-50px auto 26px;border-radius:50%;border:6px solid rgba(255,255,255,.22);border-top-color:var(--mint);animation:spin .9s linear infinite}

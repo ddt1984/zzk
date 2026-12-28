@@ -8,83 +8,61 @@
 <link rel="preload" href="lib/hls.min.js" as="script">
 <link rel="preload" href="main.js" as="script">
 <style>
-/* 시작 화면: 노이즈는 한 번만 그리고 transform으로 흔든다. 앱을 불러오느라 바빠도 끊기지 않는다. */
-html,body{margin:0;background:#111}
-#splash{position:absolute;left:0;top:0;z-index:9;width:1920px;height:1080px;overflow:hidden;background:#111;transition:opacity .3s}
-#splash.off{opacity:0;pointer-events:none}
-#snow{position:absolute;left:0;top:0;width:2400px;height:1380px;image-rendering:pixelated;will-change:transform;animation:snow .5s infinite steps(1,end)}
-#band{position:absolute;left:0;top:-240px;width:1920px;height:240px;background:rgba(255,255,255,.14);will-change:transform;animation:band 1.7s infinite linear}
-/* 로고: 대부분 가만히 있다가 전파가 튀듯 잠깐 흔들린다 */
-#mark{position:absolute;left:612px;top:360px;will-change:transform;animation:mark 1.1s infinite steps(1,end)}
-@keyframes mark{0%{transform:none}52%{transform:translate(-14px,0)}56%{transform:translate(10px,3px)}60%{transform:translate(-5px,-2px)}64%{transform:none}88%{transform:translate(8px,0)}91%{transform:none}}
-@keyframes snow{0%{transform:translate(0,0)}10%{transform:translate(-318px,-126px)}20%{transform:translate(-84px,-282px)}30%{transform:translate(-456px,-48px)}40%{transform:translate(-198px,-210px)}50%{transform:translate(-390px,-294px)}60%{transform:translate(-36px,-90px)}70%{transform:translate(-270px,-6px)}80%{transform:translate(-474px,-174px)}90%{transform:translate(-132px,-252px)}}
-@keyframes band{to{transform:translateY(1320px)}}
+/* 인트로: 빛줄기가 열려 로고가 되고, 로고가 제자리로 날아가며 화면들을 켠다.
+   transform과 opacity만 써서 앱을 불러오느라 바빠도 끊기지 않는다. */
+html,body{margin:0;background:#050608}
+#intro{z-index:9;overflow:hidden;position:absolute;left:0;top:0;width:1920px;height:1080px}
+#black{position:absolute;left:0;top:0;width:1920px;height:1080px;background:#050608;transition:opacity .7s .1s}
+#aura{position:absolute;left:360px;top:160px;width:1200px;height:760px;background:radial-gradient(closest-side,rgba(125,240,200,.2),rgba(125,240,200,.05) 55%,rgba(125,240,200,0));animation:aura 2.6s .5s infinite ease-in-out both;transition:opacity .3s}
+#beam{position:absolute;left:0;top:538px;width:1920px;height:4px;background:linear-gradient(90deg,rgba(125,240,200,0),#7df0c8 35%,#eafff8 50%,#7df0c8 65%,rgba(125,240,200,0));animation:beam .95s both}
+#big{position:absolute;left:636px;top:450px;width:648px;height:180px;transform-origin:0 0;animation:open .3s .5s cubic-bezier(.2,.8,.2,1) both;transition:transform .75s cubic-bezier(.6,0,.2,1)}
+#big svg{position:absolute;left:0;top:0;width:648px;height:180px}
+#hu{animation:hu .5s .5s steps(1,end) both}#hd{animation:hd .5s .5s steps(1,end) both}
+@keyframes beam{0%{opacity:0;transform:scaleX(0)}15%{opacity:1}52%{opacity:1;transform:none}100%{opacity:0;transform:scaleX(1.1)}}
+@keyframes open{from{opacity:0;transform:translateY(88px) scaleY(.02)}to{opacity:1;transform:none}}
+@keyframes hu{0%{transform:translateX(-46px)}18%{transform:translateX(30px)}34%{transform:translateX(-22px)}52%{transform:translateX(12px)}68%{transform:translateX(-7px)}84%,100%{transform:none}}
+@keyframes hd{0%{transform:translateX(52px)}18%{transform:translateX(-26px)}34%{transform:translateX(28px)}52%{transform:translateX(-10px)}68%{transform:translateX(8px)}84%,100%{transform:none}}
+@keyframes aura{0%,100%{opacity:.45}50%{opacity:1}}
+.gone #black{opacity:0}.gone #aura,.gone #beam{animation:none;opacity:0}
+.gone #big{animation:none;transform:translate(-572px,-406px) scale(.18827)}
 </style>
 </head>
 <body>
-<div id="splash"><canvas id="snow" width="400" height="230"></canvas><div id="band"></div>
-<svg id="mark" viewBox="0 0 139 72" width="695" height="360">
-  <defs>
-    <path id="mzzk" d="M1.7 30V22.7L19.7 6.1L27.4 7.9H1.8V0H31.3V7.3L13.4 23.9L6.8 22.1H31.4V30ZM33.9 30V22.7L51.8 6.1L59.6 7.9H34V0H63.5V7.3L45.6 23.9L39 22.1H63.6V30ZM66.7 30V0H76.9V22L74.3 19.8L89.2 0H100L76.1 30ZM81.1 16.2 88.7 10.3 100.4 30H88.8Z"/>
-    <clipPath id="mup"><path d="M-20-5h173v21H-20z"/></clipPath><clipPath id="mdown"><path d="M-20 16h173v24H-20z"/></clipPath>
-  </defs>
-  <g fill="none" stroke="#f6f4fb" stroke-width="4" stroke-linecap="round"><path d="M30 61l-4 8M109 61l4 8"/><rect x="3" y="4" width="133" height="56" rx="7" fill="#0f0e17"/></g>
-  <g transform="translate(20 17)" fill="#7df0c8"><g transform="translate(-2.5 0)"><use href="#mzzk" clip-path="url(#mup)"/></g><g transform="translate(2.5 0)"><use href="#mzzk" clip-path="url(#mdown)"/></g></g>
-</svg></div>
+<svg width="0" height="0" style="position:absolute"><defs><path id="zzk" d="M1.7 30V22.7L19.7 6.1L27.4 7.9H1.8V0H31.3V7.3L13.4 23.9L6.8 22.1H31.4V30ZM33.9 30V22.7L51.8 6.1L59.6 7.9H34V0H63.5V7.3L45.6 23.9L39 22.1H63.6V30ZM66.7 30V0H76.9V22L74.3 19.8L89.2 0H100L76.1 30ZM81.1 16.2 88.7 10.3 100.4 30H88.8Z"/><clipPath id="up"><path d="M-20-5h173v21H-20z"/></clipPath><clipPath id="down"><path d="M-20 16h173v24H-20z"/></clipPath></defs></svg>
+<div id="intro"><div id="black"></div><div id="aura"></div><div id="beam"></div><div id="big"><svg id="hu" viewBox="-6 0 108 30"><g transform="translate(-2.5 0)" fill="#7df0c8"><use href="#zzk" clip-path="url(#up)"/></g></svg><svg id="hd" viewBox="-6 0 108 30"><g transform="translate(2.5 0)" fill="#7df0c8"><use href="#zzk" clip-path="url(#down)"/></g></svg></div></div>
 <script>
 (function () {
-  var ctx = document.getElementById('snow').getContext('2d');
-  var image = ctx.createImageData(400, 230);
-  var dots = new Uint32Array(image.data.buffer);
-  for (var i = 0; i < dots.length; i++) {
-    var v = 20 + (Math.random() * 130 | 0);
-    dots[i] = 0xff000000 | v << 16 | v << 8 | v;
-  }
-  ctx.putImageData(image, 0, 0);
-  // 치지직 소리. 소리를 낼 수 없는 환경이면 조용히 넘어간다.
+  // 전원이 켜지는 짧은 소리. 소리를 낼 수 없는 환경이면 조용히 넘어간다.
   function sound() {
     var audio = new AudioContext();
-    var rate = audio.sampleRate;
-    var buffer = audio.createBuffer(1, rate * 2, rate);
-    var wave = buffer.getChannelData(0);
-    var volume = 0.1; // 소리 자체를 작게 만들어 어떤 경우에도 커지지 않게 한다
-    var level = 0.5;
-    for (var i = 0; i < wave.length; i++) {
-      // 0.03초마다 세기를 바꾸고 가끔 튀는 소리를 섞어 지직거리게 한다.
-      if (i % (rate * 0.03 | 0) === 0) { level = Math.random() < 0.25 ? 1 : 0.35 + Math.random() * 0.3; }
-      wave[i] = (Math.random() * 2 - 1) * level;
-      if (Math.random() < 0.0004) { wave[i] = Math.random() < 0.5 ? -1 : 1; }
-      wave[i] *= volume;
+    var t = audio.currentTime + 0.15;
+    function tone(from, to, volume, start, end) {
+      var o = audio.createOscillator();
+      var g = audio.createGain();
+      o.frequency.setValueAtTime(from, start);
+      o.frequency.linearRampToValueAtTime(to, end);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(volume, start + (end - start) * 0.2);
+      g.gain.linearRampToValueAtTime(0, end);
+      o.connect(g);
+      g.connect(audio.destination);
+      o.start(start);
+      o.stop(end);
     }
+    tone(48, 74, 0.12, t, t + 1.5);
+    tone(190, 190, 0.12, t + 0.8, t + 0.95);
+    // 로고가 어긋날 때 나는 작은 치직 소리
+    var length = audio.sampleRate * 0.3 | 0;
+    var buffer = audio.createBuffer(1, length, audio.sampleRate);
+    var wave = buffer.getChannelData(0);
+    for (var i = 0; i < length; i++) { wave[i] = (Math.random() * 2 - 1) * 0.05 * (Math.floor(i / length * 9) % 2); }
     var source = audio.createBufferSource();
     source.buffer = buffer;
-    source.loop = true;
-    var filter = audio.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.value = 900;
-    var gain = audio.createGain();
-    var now = audio.currentTime;
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(1, now + 0.15);
-    source.connect(filter);
-    filter.connect(gain);
-    var fade = audio.createGain();
-    gain.connect(fade);
-    fade.connect(audio.destination);
-    source.start();
-    var stopped = false;
-    window.zzkHeard = function () { return audio.currentTime > 0.7; };
-    // main.js가 메인 화면을 보여줄 때 부른다.
-    window.zzkHush = function () {
-      if (stopped) { return; }
-      stopped = true;
-      if (!audio.currentTime) { audio.close(); return; } // 아직 소리가 나기 전
-      fade.gain.setTargetAtTime(0, audio.currentTime, 0.1);
-      setTimeout(function () { audio.close(); }, 600);
-    };
-    setTimeout(window.zzkHush, 8000); // 불러오기가 오래 걸려도 계속 울리지 않게 한다
+    source.connect(audio.destination);
+    source.start(t + 0.45);
+    setTimeout(function () { audio.close(); }, 6000);
   }
-  // 노이즈가 화면에 나온 다음 스타일과 코드를 순서대로 불러온다.
+  // 인트로가 화면에 나온 다음 스타일과 코드를 순서대로 불러온다.
   function code() {
     ['lib/hls.min.js', 'main.js'].forEach(function (src) {
       var s = document.createElement('script');
@@ -94,6 +72,7 @@ html,body{margin:0;background:#111}
     });
   }
   requestAnimationFrame(function () {
+    window.zzkIntro = performance.now(); // 인트로가 시작된 때
     setTimeout(function () {
       try { sound(); } catch (e) {}
       var l = document.createElement('link');
@@ -105,30 +84,16 @@ html,body{margin:0;background:#111}
   });
 }());
 </script>
-<div id="browse">
-  <div id="back"><div class="shot"></div><div class="shot"></div><div id="shade"></div></div>
-  <div id="view"><div id="ring"></div><div id="page">
-    <div id="hero">
-      <div id="hbadge"></div>
-      <div id="htitle"></div>
-      <div id="hmeta"><div class="face" id="hface"></div><div id="hname"></div><div id="hsub"></div></div>
-    </div>
-    <div id="grid"></div>
-  </div></div>
-  <div id="top">
-    <svg id="logo" viewBox="0 0 139 72" width="139" height="72">
-      <defs>
-        <path id="zzk" d="M1.7 30V22.7L19.7 6.1L27.4 7.9H1.8V0H31.3V7.3L13.4 23.9L6.8 22.1H31.4V30ZM33.9 30V22.7L51.8 6.1L59.6 7.9H34V0H63.5V7.3L45.6 23.9L39 22.1H63.6V30ZM66.7 30V0H76.9V22L74.3 19.8L89.2 0H100L76.1 30ZM81.1 16.2 88.7 10.3 100.4 30H88.8Z"/>
-        <clipPath id="up"><path d="M-20-5h173v21H-20z"/></clipPath><clipPath id="down"><path d="M-20 16h173v24H-20z"/></clipPath>
-      </defs>
-      <g fill="none" stroke="#f6f4fb" stroke-width="4" stroke-linecap="round"><rect x="3" y="4" width="133" height="56" rx="7"/><path d="M30 61l-4 8M109 61l4 8"/></g>
-      <!-- 가운데가 살짝 어긋난 화면 -->
-      <g transform="translate(20 17)" fill="#7df0c8"><g transform="translate(-2.5 0)"><use href="#zzk" clip-path="url(#up)"/></g><g transform="translate(2.5 0)"><use href="#zzk" clip-path="url(#down)"/></g></g>
-    </svg>
-    <div id="tabs"></div>
-    <div id="sub"></div>
-    <input id="q" type="text" placeholder="방송 또는 채널 검색" autocomplete="off">
-  </div>
+<div id="browse" class="quiet">
+  <canvas class="air" width="96" height="54"></canvas><canvas class="air" width="96" height="54"></canvas>
+  <div id="space"><div id="ring"></div></div>
+  <div id="floor" class="ui"></div>
+  <!-- 가운데가 살짝 어긋난 로고 -->
+  <svg id="logo" class="ui" viewBox="-6 0 108 30" width="122" height="34"><g fill="#7df0c8"><g transform="translate(-2.5 0)"><use href="#zzk" clip-path="url(#up)"/></g><g transform="translate(2.5 0)"><use href="#zzk" clip-path="url(#down)"/></g></g></svg>
+  <div id="cap" class="ui"><div id="title"></div><div id="meta"></div></div>
+  <div id="where" class="ui"></div>
+  <div id="menu"><div>검색</div></div>
+  <div id="find"><input id="q" type="text" placeholder="방송 또는 채널 검색" autocomplete="off"><div id="none"></div></div>
   <div id="msg"></div>
 </div>
 <div id="player">

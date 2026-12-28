@@ -2,11 +2,7 @@
 (function () {
   'use strict';
   const SERVICE = 'http://127.0.0.1:8790';
-  const COLS = 4;
   const PAGE = 20;
-  const COL_WIDTH = 448; // 카드 416 + 간격 32
-  const ROW_HEIGHT = 378; // 카드 348 + 간격 30
-  const TABS = [['popular', '인기'], ['fav', '즐겨찾기'], ['search', '검색']];
   const QUALITIES = [0, 1080, 720, 480]; // 0 = 자동
   const $ = (id) => document.getElementById(id);
   const video = $('video');
@@ -67,13 +63,13 @@
   function videoItem(v) {
     return {
       id: v.channel.channelId, name: v.channel.channelName, image: v.channel.channelImageUrl, vod: v.videoNo,
-      title: v.videoTitle, thumb: (v.thumbnailImageUrl || '').replace(/^(https:\/\/video-phinf\.pstatic\.net\/[^?]+)$/, '$1?type=w480'), wide: v.thumbnailImageUrl, duration: v.duration, badge: clock(v.duration),
+      title: v.videoTitle, thumb: (v.thumbnailImageUrl || '').replace(/^(https:\/\/video-phinf\.pstatic\.net\/[^?]+)$/, '$1?type=w480'), wide: v.thumbnailImageUrl, duration: v.duration,
       sub: [(v.publishDate || '').slice(0, 10), v.videoCategoryValue].filter(Boolean).join(' · '),
       hidden: hidden(v)
     };
   }
   function channelItem(c) {
-    return { id: c.channelId, name: c.channelName, image: c.channelImageUrl, thumb: c.channelImageUrl, title: c.channelName, live: c.openLive };
+    return { id: c.channelId, name: c.channelName, image: c.channelImageUrl, live: c.openLive };
   }
   const count = (n) => (n >= 10000 ? (n / 10000).toFixed(1) + '만' : String(n || 0));
 
@@ -83,15 +79,34 @@
     return Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) + ':' + two(s % 60);
   }
 
-  // ---------- 목록 화면 ----------
-  let tab = 0;
-  let items = [];
-  let focus = -1; // -1이면 탭, 0 이상이면 카드
-  let next = null; // 다음 페이지를 불러오는 함수
-  let loading = false;
-  let focusFirst = false; // 불러온 뒤 첫 카드로 바로 이동
-  let saved = null; // 채널의 지난 방송 목록을 보는 동안 원래 목록을 보관한다
-  let request = 0; // 탭을 바꾼 뒤 늦게 도착한 응답을 버리기 위한 번호
+  // ---------- 목록 화면: 떠 있는 화면들 ----------
+  // 30도짜리 칸이 오른쪽으로 이어진다. 화면에는 앞뒤 몇 칸만 만들고, 지나간 칸은 새 방송에 다시 쓴다.
+  const RAD = 7680 / Math.PI / 2; // 둥글게 늘어선 화면들의 반지름
+  const H = 1114; // 큰 화면 3줄의 높이
+  const EYE = 1000; // style.css의 perspective와 같아야 한다
+  const FAR = 1480; // 고를 때의 거리
+  const HOME = 15; // 시작할 때 조금 오른쪽을 봐서 왼쪽이 비어 보이지 않게 한다
+  const big = (y) => [0, y + 179, 620, 358];
+  const small = (row, down) => [-160, 160].map((x) => [x, row * 189 + 84.5 + (down || 0), 300, 169]);
+  // 칸의 배치. 첫 자리가 가장 앞선 방송이라 가운데에 둔다.
+  const FORM = {
+    A: [big(378), big(0), big(756)],
+    B: [big(378), big(0)].concat(small(4), small(5)),
+    C: [big(0), big(756)].concat(small(2), small(3)),
+    D: [big(378), big(756)].concat(small(0), small(1)),
+    1: [big(378)], 2: [big(189), big(567)],
+    4: [big(94), big(472)].concat(small(4, 94)), 5: [big(189)].concat(small(3), small(4))
+  };
+  let mode = 'wall'; // wall, menu, search
+  let busy = true; // 화면이 날아가는 동안에는 리모컨을 받지 않는다
+  let src = null; // 보고 있는 목록
+  let home = null; // 첫 목록 (즐겨찾기 + 인기)
+  let homeAt = 0;
+  let trail = []; // 뒤로 버튼으로 돌아갈 목록
+  let cur = null; // 고른 화면
+  let request = 0; // 늦게 도착한 응답을 버리기 위한 번호
+  let favsChanged = false;
+  const mounted = new Map(); // 칸 번호 -> 화면들
 
   function el(cls, text) {
     const d = document.createElement('div');
@@ -99,259 +114,513 @@
     if (text !== undefined) { d.textContent = text; }
     return d;
   }
-
+  // 프로필 원본은 수 MB인 경우도 있어 작은 크기로 받는다.
+  const faceUrl = (url) => (/^https:\/\/nng-phinf\.pstatic\.net\/[^?]+$/.test(url || '') ? url + '?type=f120_120_na' : url);
   function setImage(node, url) {
-    // 프로필 원본은 수 MB인 경우도 있어 작은 크기로 받는다.
-    if (url && node.classList.contains('face') && /^https:\/\/nng-phinf\.pstatic\.net\/[^?]+$/.test(url)) { url += '?type=f120_120_na'; }
+    if (node.classList.contains('face')) { url = faceUrl(url); }
     node.style.backgroundImage = url ? 'url("' + String(url).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
   }
-  function badgeOf(it) {
-    if (it.badge) { return it.badge; }
-    if (!it.live) { return '오프라인'; }
-    return it.viewers === undefined ? 'LIVE' : 'LIVE ' + count(it.viewers);
-  }
-  const isLive = (it) => it.live;
+  function say(text) { $('msg').textContent = text; }
 
-  function card(it) {
-    const c = el('card');
-    const th = el('thumb');
-    const channelOnly = it.viewers === undefined && !it.vod;
-    if (channelOnly) {
-      const face = el('face big');
-      setImage(face, it.image);
-      th.appendChild(face);
-    } else { setImage(th, it.thumb); }
-    th.appendChild(el('badge' + (isLive(it) ? ' live' : ''), badgeOf(it)));
-    const at = it.vod ? savedPosition(it.vod) : 0;
-    if (at && it.duration) { th.appendChild(el('seen')).style.width = Math.min(100, at / it.duration * 100) + '%'; }
-    c.appendChild(th);
-    const meta = c.appendChild(el('meta'));
-    if (!channelOnly && !it.vod) { setImage(meta.appendChild(el('face')), it.image); }
-    const words = meta.appendChild(el('words'));
-    words.appendChild(el('t', it.title));
-    words.appendChild(el('c' + (!it.vod && isFav(it.id) ? ' fav' : ''), it.sub || it.name + (it.category ? ' · ' + it.category : '')));
-    return c;
-  }
-
-  // 선택한 방송을 위쪽에 크게 보여준다. 빠르게 이동할 때는 그림을 바꾸지 않는다.
-  let shotTimer = null;
-  let shotUrl = '';
-  function paintHero() {
-    const it = items[Math.max(focus, 0)];
-    clearTimeout(shotTimer);
-    if (focus >= COLS) { return; } // 대표 화면이 가려져 있다
-    $('hero').className = it ? '' : 'none';
-    if (!it) { showShot(''); return; }
-    $('hbadge').className = isLive(it) ? 'live' : '';
-    $('hbadge').textContent = isLive(it) && it.viewers !== undefined ? 'LIVE  ' + count(it.viewers) + '명 시청 중' : badgeOf(it);
-    $('htitle').textContent = it.title;
-    $('hname').textContent = it.name;
-    $('hsub').textContent = it.sub || it.category || '';
-    setImage($('hface'), it.image);
-    shotTimer = setTimeout(() => showShot(it.wide || ''), 350);
-  }
-  function showShot(url) {
-    if (url === shotUrl) { return; }
-    shotUrl = url;
-    const on = document.querySelector('.shot.on');
-    if (!url) { if (on) { on.classList.remove('on'); } return; }
-    const img = new Image();
-    img.onload = () => {
-      if (url !== shotUrl) { return; }
-      const shots = document.querySelectorAll('.shot');
-      const to = shots[0].classList.contains('on') ? shots[1] : shots[0];
-      const from = to === shots[0] ? shots[1] : shots[0];
-      setImage(to, url);
-      to.classList.add('on');
-      from.classList.remove('on');
-    };
-    img.src = url;
-  }
-
-  function say(text) {
-    $('msg').textContent = text;
-  }
-
-  function append(list) {
-    const seen = {};
-    const key = (i) => i.vod || i.id;
-    items.forEach((i) => { seen[key(i)] = true; });
-    list.forEach((it) => {
-      if (seen[key(it)]) { return; }
-      seen[key(it)] = true;
-      items.push(it);
-      $('grid').appendChild(card(it));
-    });
-  }
-
-  let paintedTab = '';
-  let focusedCard = null;
-  let deep = false;
-  function paint() {
-    // 달라진 것만 바꿔 다시 그리는 양을 줄인다.
-    const tabState = tab + (focus < 0 ? 'f' : '');
-    if (tabState !== paintedTab) {
-      paintedTab = tabState;
-      Array.from($('tabs').children).forEach((t, i) => {
-        t.className = 'tab' + (i === tab ? ' on' : '') + (i === tab && focus < 0 ? ' focus' : '');
-      });
-    }
-    if (focusedCard) { focusedCard.classList.remove('focus'); }
-    focusedCard = focus >= 0 ? $('grid').children[focus] || null : null;
-    if (focusedCard) {
-      focusedCard.classList.add('focus');
-      $('ring').style.transform = 'translateX(' + focus % COLS * COL_WIDTH + 'px)';
-    }
-    $('ring').className = focusedCard ? '' : 'none';
-    const row = Math.max(0, Math.floor(focus / COLS));
-    // 선택한 줄은 항상 같은 높이에 있고, 아래로 가면 대표 화면이 위로 밀려난다.
-    $('page').style.transform = 'translateY(' + -row * ROW_HEIGHT + 'px)';
-    if ((row > 0) !== deep) { deep = row > 0; $('browse').className = deep ? 'deep' : ''; }
-    paintHero();
-    loadAhead();
-  }
-
-  // 다음 목록은 미리 받아 두고, 카드는 리모컨을 쉬는 틈에 한 장씩 만든다.
-  // 한꺼번에 만들면 TV에서 이동이 멈춘다.
-  let pending = [];
-  let feedTimer = null;
-  let lastKey = 0;
-  function loadAhead() {
-    if (next && !loading && !pending.length && focus >= items.length - COLS * 6) { more(); }
-  }
-  function feed() {
-    clearTimeout(feedTimer);
-    if (!pending.length) { loadAhead(); return; }
-    const near = focus >= items.length - COLS * 2; // 곧 보일 줄이면 기다리지 않는다
-    if (near || Date.now() - lastKey > 900) { append(pending.splice(0, near ? 2 : 1)); }
-    feedTimer = setTimeout(feed, 40);
-  }
-
-  function more() {
-    const my = request;
-    const load = next;
-    loading = true;
-    load().then((r) => {
-      if (my !== request) { return; }
-      loading = false;
-      next = r.next;
-      const list = r.list.filter((i) => !i.hidden);
-      if (items.length) { pending = list; feed(); return; }
-      if (!list.length && next) { more(); return; }
-      $('grid').textContent = '';
-      append(list);
-      say(items.length ? '' : r.empty);
-      if (focusFirst && items.length) { focus = 0; }
-      focusFirst = false;
-      if (focus >= items.length) { focus = items.length - 1; }
-      paint();
-    }, (e) => {
-      if (my !== request) { return; }
-      loading = false;
-      next = null;
-      if (!items.length) { $('grid').textContent = ''; say('불러오지 못했습니다 (' + e.message + ')\n확인 버튼을 누르면 다시 시도합니다'); }
-    });
-  }
-
-  function reset(loader) {
-    request++;
-    loading = false;
-    clearTimeout(feedTimer);
-    pending = [];
-    items = [];
-    focus = -1;
-    next = loader;
-    $('grid').textContent = '';
-    say('');
-    if (loader) { for (let i = 0; i < 8; i++) { $('grid').appendChild(el('skel')).appendChild(el('thumb')); } }
-    paint();
-  }
-
+  // ---------- 목록 조회 ----------
   function popular(cursor) {
     const q = cursor ? '&' + Object.keys(cursor).map((k) => k + '=' + encodeURIComponent(cursor[k])).join('&') : '';
     return () => api('/service/v1/lives?size=' + PAGE + '&sortType=POPULAR' + q).then((c) => ({
       list: c.data.map((l) => liveItem(l, l.channel)),
-      next: c.page && c.page.next ? popular(c.page.next) : null,
-      empty: '방송이 없습니다'
+      next: c.page && c.page.next ? popular(c.page.next) : null
     }));
   }
-
-  // 방송 중인 채널을 위로 올린다. 한 채널의 조회가 실패해도 나머지는 표시한다.
-  function favorites() {
-    return Promise.all(favs.map((f) => api('/service/v1/channels/' + f.id).then((c) => {
-      if (!c.openLive) { return channelItem(c); }
-      return api('/service/v2/channels/' + f.id + '/live-detail').then((l) => {
-        const it = liveItem(l, c);
-        // 방송은 볼 수 없어도 즐겨찾기한 채널의 지난 방송은 열 수 있게 한다.
-        return it.hidden ? Object.assign(channelItem(c), { live: false, badge: '지난 방송' }) : it;
-      });
-    }).catch(() => ({ id: f.id, name: f.name, image: f.image, thumb: f.image, title: f.name, live: false })))).then((list) => ({
-      list: list.filter((i) => i.live).concat(list.filter((i) => !i.live)),
-      next: null,
-      empty: '즐겨찾기가 없습니다\n방송을 보면서 확인 버튼을 누르면 추가할 수 있습니다'
-    }));
-  }
-
-  function search(word) {
-    const q = '?keyword=' + encodeURIComponent(word) + '&offset=0&size=';
-    return () => Promise.all([
-      api('/service/v1/search/lives' + q + PAGE),
-      api('/service/v1/search/channels' + q + PAGE)
-    ]).then((r) => ({
-      list: r[0].data.map((d) => liveItem(d.live, d.channel)).concat(r[1].data.map((d) => channelItem(d.channel))),
-      next: null,
-      empty: '"' + word + '" 검색 결과가 없습니다'
-    }));
-  }
-
   function videos(id, page) {
     return () => api('/service/v1/channels/' + id + '/videos?sortType=LATEST&pagingType=PAGE&page=' + page + '&size=' + PAGE + '&videoType=REPLAY').then((c) => ({
       list: c.data.map(videoItem),
-      next: page + 1 < c.totalPages ? videos(id, page + 1) : null,
-      empty: '지난 방송이 없습니다'
+      next: page + 1 < c.totalPages ? videos(id, page + 1) : null
     }));
   }
-  function openChannel(ch) {
-    saved = { items: items.concat(pending), focus: focus, next: next };
-    $('sub').textContent = ch.name + ' · 지난 방송';
-    $('q').style.display = 'none';
-    focusFirst = true;
-    reset(videos(ch.id, 0));
+  // 한 채널의 조회가 실패하거나 늦어도 나머지는 표시한다.
+  function favorites() {
+    return Promise.all(favs.map((f) => {
+      const offline = { id: f.id, name: f.name, image: f.image, live: false };
+      const found = api('/service/v1/channels/' + f.id).then((c) => {
+        if (!c.openLive) { return channelItem(c); }
+        return api('/service/v2/channels/' + f.id + '/live-detail').then((l) => {
+          const it = liveItem(l, c);
+          // 방송은 볼 수 없어도 즐겨찾기한 채널의 지난 방송은 열 수 있게 한다.
+          return it.hidden ? Object.assign(channelItem(c), { live: false, title: '여기서 볼 수 없는 방송을 하는 중' }) : it;
+        });
+      }).catch(() => offline);
+      return Promise.race([found, wait(5000).then(() => offline)]);
+    }));
   }
-  function leaveChannel() {
-    const s = saved;
-    saved = null;
-    $('sub').textContent = '';
-    $('q').style.display = TABS[tab][0] === 'search' ? 'block' : 'none';
-    reset(null);
-    const ready = (Math.floor(Math.max(s.focus, 0) / COLS) + 3) * COLS;
-    append(s.items.slice(0, ready));
-    pending = s.items.slice(ready);
-    next = s.next;
-    focus = s.focus;
-    paint();
-    feed();
+  // 볼 수 있는 방송이 하나라도 나올 때까지 불러온다.
+  function firstPage(load) {
+    return load().then((r) => {
+      const list = r.list.filter((i) => !i.hidden);
+      return list.length || !r.next ? { list: list, next: r.next } : firstPage(r.next);
+    });
   }
-
-  function openTab(i) {
-    tab = i;
-    saved = null;
-    $('sub').textContent = '';
-    const name = TABS[i][0];
-    $('q').style.display = name === 'search' ? 'block' : 'none';
-    if (name === 'popular') { reset(popular(null)); }
-    if (name === 'fav') { reset(favorites); }
-    if (name === 'search') {
-      reset(null);
-      $('q').value = '';
-      say('확인 버튼을 눌러 검색어를 입력하세요');
+  const keyOf = (it) => it.vod || it.id;
+  // skip: 이미 앞에 나와서 다시 보여주지 않을 것
+  function section(name, list, next, skip) {
+    const sec = { name: name, items: [], next: next || null, seen: skip || {}, at: 0, block: 0, busy: false, plan: null };
+    add(sec, list);
+    return sec;
+  }
+  function add(sec, list) {
+    list.forEach((it) => {
+      if (it.hidden || sec.seen[keyOf(it)]) { return; }
+      sec.seen[keyOf(it)] = true;
+      sec.items.push(it);
+    });
+  }
+  // 방송 중인 채널은 큰 화면으로 앞에, 쉬는 채널은 뒤쪽 칸의 작은 화면에 섞는다.
+  function channels(name, list) {
+    const on = list.filter((i) => i.live);
+    const off = list.filter((i) => !i.live);
+    const mixed = [];
+    const plan = [];
+    while (on.length || off.length) {
+      const part = on.length > 2 * Math.ceil(off.length / 4) ? on.splice(0, 3) : on.splice(0, 2).concat(off.splice(0, 4));
+      plan.push([0, 1, 2, 'A', 4, 5, 'B'][part.length]);
+      part.forEach((i) => mixed.push(i));
+    }
+    const sec = section(name, mixed);
+    sec.plan = plan;
+    return sec;
+  }
+  const source = (title, sections) => ({ title: title, sections: sections.filter((s) => s.items.length), blocks: [], si: 0, at: null });
+  const signature = (s) => (s.sections[0].plan ? s.sections[0].items.map((i) => i.id + !!i.live).join() : '');
+  function loadHome() {
+    favsChanged = false;
+    return Promise.all([favorites(), firstPage(popular(null))]).then((r) => {
+      const shown = {};
+      r[0].forEach((i) => { if (i.live) { shown[i.id] = true; } });
+      return source('', [channels('즐겨찾기', r[0]), section('인기 방송', r[1].list, r[1].next, shown)]);
+    });
+  }
+  function fetchMore(s, sec) {
+    if (sec.busy || !sec.next) { return; }
+    sec.busy = true;
+    sec.next().then((r) => {
+      sec.busy = false;
+      sec.next = r.next;
+      add(sec, r.list);
+      if (s === src) { wrapWindow(); }
+    }).catch(() => { setTimeout(() => { sec.busy = false; }, 3000); }); // 다음에 움직일 때 다시 시도한다
+  }
+  // 필요한 만큼만 칸을 이어 붙인다.
+  function grow(s, upto) {
+    while (s.si < s.sections.length) {
+      const sec = s.sections[s.si];
+      const left = sec.items.length - sec.at;
+      if (left < PAGE) { fetchMore(s, sec); }
+      if (s.blocks.length > upto || sec.next && left < 6) { return; }
+      if (!left) { s.si++; continue; }
+      const form = sec.plan ? sec.plan[sec.block] : left === 3 ? 'A' : left < 6 ? left : 'AACABD'[sec.block % 6];
+      s.blocks.push({ label: sec.block ? '' : sec.name, spots: FORM[form].map((q, i) => ({ q: q, item: sec.items[sec.at + i] })) });
+      sec.at += FORM[form].length;
+      sec.block++;
     }
   }
 
+  // ---------- 화면 만들기 ----------
+  const pool = { big: [], small: [] };
+  let jobs = []; // 그림이 도착한 화면. 한꺼번에 그리면 TV에서 멈추므로 한 장씩 그린다.
+  function node(kind) {
+    const old = pool[kind].pop();
+    if (old) { return old; }
+    const o = { kind: kind, el: el('p'), pic: document.createElement('canvas'), ref: document.createElement('canvas'), tag: el('tag') };
+    o.pic.className = 'pic';
+    o.pic.width = kind === 'big' ? 480 : 320;
+    o.pic.height = kind === 'big' ? 270 : 180;
+    o.ref.className = 'ref';
+    o.ref.width = 160;
+    o.ref.height = 90;
+    const box = o.el.appendChild(el('in'));
+    [o.pic, el('edge'), o.ref, o.tag].forEach((x) => box.appendChild(x));
+    $('ring').appendChild(o.el);
+    return o;
+  }
+  // 화면마다 앞뒤 위치를 조금씩 다르게 한다. 같은 자리는 항상 같은 값이다.
+  const scatter = (a, b) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+  function mount(n) {
+    const b = src.blocks[n];
+    const top = b.spots.reduce((m, s) => (s.q[1] - s.q[3] / 2 < m.q[1] - m.q[3] / 2 ? s : m));
+    mounted.set(n, b.spots.map((s, i) => {
+      const q = s.q;
+      const wide = q[2] > 400;
+      const p = {
+        b: n, i: i, item: s.item, x: n * 640 + q[0], y: q[1], w: q[2], h: q[3], wide: wide,
+        a: n * 30 + q[0] / 7680 * 360, z: wide ? scatter(n, i + 21) * 60 : 30 + scatter(n, i + 22) * 170,
+        floor: q[1] + q[3] / 2 > H - 5, img: null, dead: false
+      };
+      const o = p.o = node(wide ? 'big' : 'small');
+      o.el.className = 'p wait ' + o.kind + (dark ? ' dark' : '');
+      o.el.style.cssText = '--pop:' + (p.z + (wide ? 90 : 150)) + 'px;width:' + p.w + 'px;height:' + p.h + 'px;left:' + -p.w / 2 + 'px;top:' + (p.y - H / 2 - p.h / 2) +
+        'px;transform:rotateY(' + -p.a + 'deg) translateZ(' + -(RAD + p.z) + 'px)';
+      o.ref.style.display = p.floor ? '' : 'none';
+      o.ref.getContext('2d').clearRect(0, 0, 160, 90);
+      o.tag.textContent = s === top ? b.label : '';
+      draw(p);
+      loadPicture(p);
+      return p;
+    }));
+  }
+  function unmount(n) {
+    mounted.get(n).forEach((p) => {
+      p.dead = true;
+      p.img = null;
+      p.o.el.style.visibility = 'hidden';
+      pool[p.o.kind].push(p.o);
+    });
+    mounted.delete(n);
+  }
+  function clearWall() { Array.from(mounted.keys()).forEach(unmount); jobs = []; }
+  function wrapWindow() {
+    const c = Math.round(cam.yaw / 30);
+    const lo = Math.max(0, c - 3);
+    const hi = c + 5;
+    grow(src, hi);
+    Array.from(mounted.keys()).forEach((n) => { if (n < lo || n > hi) { unmount(n); } });
+    for (let n = lo; n <= hi && n < src.blocks.length; n++) { if (!mounted.has(n)) { mount(n); } }
+  }
+  function all() {
+    const list = [];
+    mounted.forEach((l) => l.forEach((p) => list.push(p)));
+    return list;
+  }
+
+  function fetchImage(url) {
+    if (!url) { return Promise.reject(new Error('그림 없음')); }
+    const img = new Image();
+    img.src = url;
+    return img.decode().then(() => img);
+  }
+  const channelOnly = (it) => it.viewers === undefined && !it.vod;
+  // 채널에는 방송 그림이 없으므로 가장 최근의 지난 방송 그림을 쓴다. 없으면 프로필을 그린다.
+  function shotOf(it) {
+    if (!channelOnly(it)) { return Promise.resolve(it.thumb); }
+    if (!it.shot) {
+      it.shot = api('/service/v1/channels/' + it.id + '/videos?sortType=LATEST&pagingType=PAGE&page=0&size=5&videoType=REPLAY').then((c) => {
+        const v = c.data.map(videoItem).filter((x) => !x.hidden && x.thumb)[0];
+        return v ? v.thumb : '';
+      }).catch(() => '');
+    }
+    return it.shot;
+  }
+  function loadPicture(p) {
+    shotOf(p.item).then((url) => (p.dead ? null : fetchImage(url))).catch(() => {
+      p.face = true;
+      return p.dead ? null : fetchImage(faceUrl(p.item.image));
+    }).catch(() => null).then((img) => {
+      if (p.dead) { return; }
+      p.img = img;
+      jobs.push(p);
+    });
+  }
+  function draw(p) {
+    const c = p.o.pic.getContext('2d');
+    const w = p.o.pic.width;
+    const h = p.o.pic.height;
+    c.fillStyle = '#12151a';
+    c.fillRect(0, 0, w, h);
+    if (!p.img) { return; }
+    c.save();
+    if (!p.item.live && !p.item.vod) { c.filter = 'grayscale(1) brightness(.6)'; } // 쉬는 채널
+    if (p.face) {
+      c.beginPath();
+      c.arc(w / 2, h / 2, h * 0.28, 0, 7);
+      c.clip();
+      c.drawImage(p.img, w / 2 - h * 0.28, h * 0.22, h * 0.56, h * 0.56);
+    } else {
+      // 비율이 다른 그림은 넘치는 부분을 잘라 채운다.
+      const k = Math.max(w / p.img.naturalWidth, h / p.img.naturalHeight);
+      const iw = p.img.naturalWidth * k;
+      const ih = p.img.naturalHeight * k;
+      c.drawImage(p.img, (w - iw) / 2, (h - ih) / 2, iw, ih);
+    }
+    c.restore();
+    const at = p.item.vod ? savedPosition(p.item.vod) : 0;
+    if (at && p.item.duration) {
+      c.fillStyle = '#7df0c8';
+      c.fillRect(0, h - 7, w * Math.min(1, at / p.item.duration), 7);
+    }
+  }
+  // 바닥에 비친 모습
+  function reflect(o) {
+    const c = o.ref.getContext('2d');
+    c.save();
+    c.clearRect(0, 0, 160, 90);
+    c.translate(0, 90);
+    c.scale(1, -1);
+    c.drawImage(o.pic, 0, 0, 160, 90);
+    c.restore();
+    c.save();
+    c.globalCompositeOperation = 'destination-in';
+    const g = c.createLinearGradient(0, 0, 0, 90);
+    g.addColorStop(0, 'rgba(0,0,0,.9)');
+    g.addColorStop(0.6, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 160, 90);
+    c.restore();
+  }
+
+  // ---------- 카메라 ----------
+  const cam = { yaw: 0, y: 0, d: 2700 };
+  const goal = { yaw: HOME, y: 0, d: FAR };
+  const speed = { yaw: 0, y: 0, d: 0 };
+  const AXES = ['yaw', 'y', 'd'];
+  let tween = null;
+  let ticking = false;
+  let tickAt = 0;
+  let dark = true; // 인트로가 끝날 때까지 새로 만든 화면은 꺼 둔다
+  const inOut = (x) => (x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2);
+  const out = (x) => 1 - Math.pow(1 - x, 4);
+  function look(p) {
+    goal.yaw = src.blocks.length > 1 ? Math.max(HOME, p.a) : p.a;
+    goal.y = -(p.y - H / 2) * 0.16;
+    goal.d = FAR;
+  }
+  function dive(p) {
+    goal.yaw = p.a;
+    goal.y = -(p.y - H / 2) + 50;
+    goal.d = EYE * p.w * (p.wide ? 1 : 1.25) / 1920 + (p.wide ? 90 : 150);
+  }
+  function fly(ms, ease) {
+    return new Promise((r) => { tween = { from: Object.assign({}, cam), ms: ms, ease: ease, t0: performance.now(), done: r }; });
+  }
+  function tick(ms) {
+    if (!ticking) { return; }
+    let dt = Math.min(0.1, Math.max(0, ms - tickAt) / 1000);
+    tickAt = ms;
+    if (tween) {
+      const w = tween;
+      const x = Math.min(1, Math.max(0, (ms - w.t0) / w.ms));
+      AXES.forEach((k) => { cam[k] = w.from[k] + (goal[k] - w.from[k]) * w.ease(x); speed[k] = 0; });
+      if (x >= 1) { tween = null; w.done(); }
+      if (src && !current) { wrapWindow(); }
+    } else if (src && !current && !dark) {
+      // 용수철처럼 따라간다. 연달아 눌러도 속도가 이어진다. 느린 TV에서도 같은 빠르기가 되게 나눠 계산한다.
+      let far = 0;
+      AXES.forEach((k) => { far += Math.abs(goal[k] - cam[k]); });
+      for (; dt > 0; dt -= 0.017) {
+        const t = Math.min(dt, 0.017);
+        AXES.forEach((k) => { speed[k] += (72 * (goal[k] - cam[k]) - 17 * speed[k]) * t; cam[k] += speed[k] * t; });
+      }
+      if (far > 0.05) { wrapWindow(); }
+    }
+    while (jobs.length) {
+      const p = jobs.shift();
+      if (p.dead) { continue; }
+      draw(p);
+      if (p.floor) { reflect(p.o); }
+      p.o.el.classList.remove('wait');
+      if (p === cur) { light(p); }
+      break;
+    }
+    const calm = Math.max(0, Math.min(1, (cam.d - 650) / 250));
+    $('ring').style.transform = 'translate3d(0,' + (cam.y + Math.sin(ms / 3300) * 4 * calm) + 'px,' + (EYE - cam.d + RAD) + 'px) rotateY(' + (cam.yaw + Math.sin(ms / 2600) * 0.9 * calm) + 'deg)';
+    mounted.forEach((l) => l.forEach((p) => {
+      const v = Math.abs(p.a - cam.yaw) < 72 ? 'visible' : 'hidden';
+      if (p.o.el.style.visibility !== v) { p.o.el.style.visibility = v; }
+    }));
+    requestAnimationFrame(tick);
+  }
+  // 방송을 보는 동안에는 멈춰서 TV의 힘을 모두 재생에 쓴다.
+  function run(on) {
+    if (on && !ticking) { tickAt = performance.now(); requestAnimationFrame(tick); }
+    ticking = on;
+  }
+
+  // ---------- 고르기 ----------
+  // 배경: 고른 방송의 빛이 은은하게 번진다. 넘길 때마다 바꾸면 번쩍이므로 멈춘 뒤에만 바꾼다.
+  let lightTimer = null;
+  let lit = null;
+  let air = 0;
+  function light(p) {
+    clearTimeout(lightTimer);
+    lightTimer = setTimeout(() => {
+      if (p !== cur || p.dead || current || !p.img) { return; }
+      if (p.item.wide) { new Image().src = p.item.wide; } // 들어갈 때 쓸 큰 그림을 미리 받는다
+      if (lit === p.item) { return; }
+      lit = p.item;
+      const boxes = document.querySelectorAll('.air');
+      air = 1 - air;
+      const c = boxes[air].getContext('2d');
+      c.globalCompositeOperation = 'source-over';
+      c.clearRect(0, 0, 96, 54);
+      c.drawImage(p.o.pic, 0, 0, 6, 4);
+      c.drawImage(boxes[air], 0.5, 0.5, 5, 3, 0, 0, 96, 54);
+      c.globalCompositeOperation = 'destination-in';
+      const g = c.createRadialGradient(48, 25, 0, 48, 25, 46);
+      g.addColorStop(0, 'rgba(0,0,0,1)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g;
+      c.fillRect(0, 0, 96, 54);
+      boxes[air].style.opacity = 0.3;
+      boxes[1 - air].style.opacity = 0;
+    }, 450);
+  }
+  function describe(it) {
+    if (it.vod) {
+      const at = savedPosition(it.vod);
+      return [it.sub, clock(it.duration), at ? clock(at) + '까지 봄' : ''].filter(Boolean).join('  ·  ');
+    }
+    if (!it.live) { return '지난 방송 보기'; }
+    return [it.category, it.viewers === undefined ? '' : it.viewers.toLocaleString() + '명 시청 중'].filter(Boolean).join('  ·  ');
+  }
+  function paint() {
+    all().forEach((p) => { p.o.el.classList.toggle('on', p === cur); });
+    $('where').textContent = src ? src.title : '';
+    $('title').textContent = '';
+    $('meta').textContent = '';
+    if (!cur) { return; }
+    const it = cur.item;
+    src.at = { b: cur.b, i: cur.i };
+    $('title').textContent = !channelOnly(it) ? it.title : it.live ? '방송 중' : it.title && it.title !== it.name ? it.title : '방송 쉬는 중';
+    const name = document.createElement('b');
+    name.textContent = (isFav(it.id) ? '★ ' : '') + it.name;
+    $('meta').appendChild(name);
+    $('meta').appendChild(document.createTextNode(describe(it)));
+    light(cur);
+  }
+  // 누른 방향에서 가장 가까운 화면
+  function pick(from, k) {
+    const flat = k === 'left' || k === 'right';
+    const sign = k === 'right' || k === 'down' ? 1 : -1;
+    let best = null;
+    let score = 1e9;
+    all().forEach((q) => {
+      if (q === from) { return; }
+      const dx = q.x - from.x;
+      const dy = q.y - from.y;
+      const ahead = flat ? sign * dx - (from.w + q.w) / 2 : sign * dy - (from.h + q.h) / 2;
+      const aside = flat ? Math.abs(dy) - (from.h + q.h) / 2 : Math.abs(dx) - (from.w + q.w) / 2;
+      if (ahead < -5 || ahead > 1300 || !flat && aside > 0) { return; }
+      const v = ahead * 3 + Math.max(0, aside) * 2 + Math.abs(flat ? dy : dx);
+      if (v < score) { score = v; best = q; }
+    });
+    return best;
+  }
+  function select(p) { cur = p; look(p); paint(); }
+
+  // 목록을 바꿔 보여준다. from: 시작할 카메라 각도. 없으면 지금 자리를 유지한다.
+  function show(s, from) {
+    clearWall();
+    src = s;
+    cur = null;
+    const at = s.at || { b: 0, i: 0 };
+    if (from !== undefined) { cam.yaw = at.b * 30 + from; }
+    wrapWindow();
+    const l = mounted.get(at.b) || mounted.get(0);
+    if (l) { select(l[at.i] || l[0]); } else { paint(); }
+  }
+  function flyTo(s, from) {
+    busy = true;
+    show(s, from);
+    return fly(700, out).then(() => { busy = false; });
+  }
+  function toStart() {
+    busy = true;
+    const far = cam.yaw > 270; // 멀리 있었으면 한 바퀴만 돌아 돌아간다
+    if (far) { clearWall(); cam.yaw = 270; }
+    goal.yaw = HOME;
+    const ms = far ? 1150 : 500 + Math.max(0, cam.yaw) * 2;
+    cur = null;
+    const flown = fly(ms, out);
+    const aim = () => { const l = mounted.get(0); if (l) { select(l[0]); } else { requestAnimationFrame(aim); } };
+    aim();
+    flown.then(() => { if (!cur) { select(mounted.get(0)[0]); } busy = false; refresh(true); });
+  }
+  function goBack() {
+    const s = trail.pop();
+    flyTo(s, 60).then(() => refresh(true));
+  }
+
+  // 첫 목록을 새로 받는다. 앞쪽을 보고 있을 때만 바꿔서 보던 자리를 잃지 않게 한다.
+  let refreshing = false;
+  function refresh(moved) {
+    const front = () => src && src === home && !busy && !current && mode === 'wall' && cur && cur.b <= home.sections[0].block;
+    const old = Date.now() - homeAt > 180000;
+    if (refreshing || !favsChanged && !old || !front()) { return; }
+    refreshing = true;
+    const changed = favsChanged;
+    loadHome().then((h) => {
+      refreshing = false;
+      if (!h.sections.length) { return; }
+      if (!front()) { favsChanged = favsChanged || changed; return; }
+      homeAt = Date.now();
+      if (!moved && signature(h) === signature(home)) { return; }
+      const id = cur.item.id;
+      grow(h, 3);
+      h.blocks.forEach((b, n) => b.spots.forEach((s, i) => { if (!h.at && s.item.id === id) { h.at = { b: n, i: i }; } }));
+      home = h;
+      show(h);
+    }).catch(() => { refreshing = false; favsChanged = favsChanged || changed; });
+  }
+  setInterval(() => refresh(false), 60000);
+
+  // 처음 목록을 불러온다. 실패하면 이유와 다시 시도하는 방법을 보여준다.
+  function openHome() {
+    say('');
+    return loadHome().then((h) => {
+      if (!h.sections.length) { throw new Error('방송 없음'); }
+      home = h;
+      homeAt = Date.now();
+      show(h, -34);
+    }).catch((e) => { say('불러오지 못했습니다 (' + e.message + ')\n확인 버튼을 누르면 다시 시도합니다'); });
+  }
+
+  // ---------- 채널의 지난 방송 ----------
+  let toastTimer = null;
+  function toast(text, stay) {
+    clearTimeout(toastTimer);
+    $('where').textContent = text;
+    if (!stay) { toastTimer = setTimeout(() => { $('where').textContent = src ? src.title : ''; }, 3000); }
+  }
+  function openChannel(ch) {
+    const my = ++request;
+    toast(ch.name + ' · 지난 방송을 불러오는 중', true);
+    firstPage(videos(ch.id, 0)).then((r) => {
+      if (my !== request || busy || current || mode !== 'wall') { return; }
+      if (!r.list.length) { toast(ch.name + ' · 지난 방송이 없습니다'); return; }
+      trail.push(src);
+      flyTo(source(ch.name, [section('지난 방송', r.list, r.next)]), -60);
+    }).catch((e) => { if (my === request) { toast('불러오지 못했습니다 (' + e.message + ')'); } });
+  }
+
+  // ---------- 메뉴와 검색 ----------
+  function setMode(m) {
+    mode = m;
+    $('browse').className = m === 'wall' ? '' : m;
+  }
+  function openSearch() {
+    setMode('search');
+    $('q').value = '';
+    $('none').textContent = '';
+    $('q').focus();
+  }
+  function closeSearch() {
+    request++;
+    $('q').blur();
+    setMode('wall');
+  }
   function submitSearch() {
     const word = $('q').value.trim();
     $('q').blur();
-    if (word) { reset(search(word)); }
+    if (!word) { return; }
+    const my = ++request;
+    const q = '?keyword=' + encodeURIComponent(word) + '&offset=0&size=' + PAGE;
+    $('none').textContent = '찾는 중...';
+    Promise.all([api('/service/v1/search/lives' + q), api('/service/v1/search/channels' + q)]).then((r) => {
+      if (my !== request) { return; }
+      const s = source('"' + word + '" 검색 결과', [
+        section('방송', r[0].data.map((d) => liveItem(d.live, d.channel))), channels('채널', r[1].data.map((d) => channelItem(d.channel)))
+      ]);
+      if (!s.sections.length) { $('none').textContent = '"' + word + '" 검색 결과가 없습니다'; return; }
+      setMode('wall');
+      trail = home ? [home] : [];
+      flyTo(s, -60);
+    }).catch((e) => { if (my === request) { $('none').textContent = '불러오지 못했습니다 (' + e.message + ')'; } });
   }
 
   // TizenBrew가 연 화면에서는 종료 기능을 못 쓸 수 있다. 그때는 TizenBrew 첫 화면으로 돌아간다.
@@ -360,32 +629,70 @@
     setTimeout(() => history.back(), 1000); // 종료되지 않고 남아 있을 때
   }
 
+  // ---------- 들어가기, 나오기 ----------
+  // 화면이 다가오는 동안 방송을 미리 연다.
+  function enter() {
+    const it = cur.item;
+    request++;
+    busy = true;
+    clearTimeout(lightTimer);
+    $('browse').className = 'quiet fly';
+    dive(cur);
+    openPlayer(it);
+    fly(800, inOut).then(() => {
+      $('player').style.opacity = 1;
+      return wait(220);
+    }).then(() => {
+      $('browse').style.visibility = 'hidden';
+      run(false);
+      busy = false;
+      showBar();
+    });
+  }
+  function leave() {
+    busy = true;
+    $('browse').style.visibility = '';
+    if (cur.img) { draw(cur); } // 이어보기 위치를 새로 그린다
+    look(cur);
+    run(true);
+    setTimeout(() => { $('browse').className = 'quiet'; }, 220);
+    return fly(700, inOut).then(() => {
+      setMode('wall');
+      busy = false;
+      paint();
+    });
+  }
+
   function browseKey(k) {
-    if (k === 'back') {
-      if (saved) { leaveChannel(); return; }
-      if (focus >= 0) { focus = -1; paint(); return; }
-      if (tab !== 0) { openTab(0); return; }
-      leaveApp();
+    if (mode === 'search') {
+      if (k === 'ok') { $('q').focus(); }
+      if (k === 'back') { closeSearch(); }
       return;
     }
-    if (focus < 0) {
-      if (k === 'left' && tab > 0) { openTab(tab - 1); }
-      if (k === 'right' && tab < TABS.length - 1) { openTab(tab + 1); }
-      if (k === 'down' && items.length) { focus = 0; paint(); }
-      if (k === 'ok') { if (TABS[tab][0] === 'search') { $('q').focus(); } else { openTab(tab); } }
+    if (mode === 'menu') {
+      if (k === 'ok') { openSearch(); }
+      if (k === 'down' || k === 'back') { setMode('wall'); }
+      return;
+    }
+    if (k === 'back') {
+      request++;
+      if (trail.length) { goBack(); } else if (cur && (cur.b || cur.i)) { toStart(); } else { leaveApp(); }
+      return;
+    }
+    if (!cur) {
+      if (k === 'ok' && $('msg').textContent) {
+        busy = true;
+        openHome().then(() => { busy = false; });
+      }
       return;
     }
     if (k === 'ok') {
-      const it = items[focus];
-      if (it.vod || it.live) { openPlayer(it); } else { openChannel(it); }
+      if (cur.item.vod || cur.item.live) { enter(); } else { openChannel(cur.item); }
       return;
     }
-    let f = focus;
-    if (k === 'left' && f % COLS > 0) { f--; }
-    if (k === 'right' && f % COLS < COLS - 1) { f++; }
-    if (k === 'up') { f = f < COLS ? -1 : f - COLS; }
-    if (k === 'down' && Math.floor(f / COLS) < Math.floor((items.length - 1) / COLS)) { f = Math.min(f + COLS, items.length - 1); }
-    if (f < items.length) { focus = f; paint(); }
+    if (k !== 'left' && k !== 'right' && k !== 'up' && k !== 'down') { return; }
+    const p = pick(cur, k);
+    if (p) { select(p); } else if (k === 'up') { setMode('menu'); }
   }
 
   // ---------- 채팅 (로그인 없이 읽기 전용) ----------
@@ -592,7 +899,7 @@
     { icon: 'quality', label: () => '화질: ' + (quality ? quality + 'p' : '자동'), run: nextQuality },
     { icon: 'live', label: () => '실시간으로', run: goLive },
     { icon: 'chat', label: () => '채팅: ' + CHAT_MODES[chatMode], run: nextChatMode },
-    { icon: 'history', label: () => '지난 방송', run: () => { const ch = current; closePlayer(true); openChannel(ch); } }
+    { icon: 'history', label: () => '지난 방송', run: () => { const ch = current; closePlayer().then(() => openChannel(ch)); } }
   ];
 
   function openPlayer(it) {
@@ -607,7 +914,7 @@
     lastTime = it.vod ? savedPosition(it.vod) : 0;
     layoutChat();
     $('player').style.display = 'block';
-    $('browse').style.visibility = 'hidden'; // display를 끄면 돌아올 때 목록 배치를 모두 다시 계산한다
+    setImage($('player'), it.wide || it.thumb); // 재생이 시작될 때까지 보여줄 그림
     if (it.vod) { openReplayChat(it.vod); }
     setImage($('pface'), it.image);
     $('ptitle').textContent = it.title;
@@ -622,7 +929,7 @@
     if (hls) { hls.destroy(); hls = null; }
   }
 
-  function closePlayer(stay) {
+  function closePlayer() {
     savePosition();
     destroy();
     cancelSeek();
@@ -631,11 +938,9 @@
     closeChat();
     current = null;
     $('player').style.display = 'none';
-    $('browse').style.visibility = '';
-    if (TABS[tab][0] === 'fav' && !saved && !stay) { openTab(tab); return; }
-    // 이어보기 위치와 즐겨찾기 표시를 새로 그린다.
-    if (items[focus]) { $('grid').replaceChild(card(items[focus]), $('grid').children[focus]); }
-    paint();
+    $('player').style.opacity = 0;
+    notice('');
+    return leave().then(() => refresh(true));
   }
 
   function applyQuality() {
@@ -785,6 +1090,7 @@
   function toggleFav() {
     if (isFav(current.id)) { favs = favs.filter((f) => f.id !== current.id); } else { favs.unshift({ id: current.id, name: current.name, image: current.image }); }
     write('favs', favs);
+    favsChanged = true;
   }
   function nextQuality() {
     quality = QUALITIES[(QUALITIES.indexOf(quality) + 1) % QUALITIES.length];
@@ -994,7 +1300,7 @@
     if (current && scene < 0) { showBar(); } // '지난 방송'을 누르면 플레이어가 닫힌다
   }
 
-  video.addEventListener('playing', () => { retries = 0; notice(''); warmStrip(); if (barOpen) { paintBar(); } });
+  video.addEventListener('playing', () => { setImage($('player'), ''); retries = 0; notice(''); warmStrip(); if (barOpen) { paintBar(); } });
   video.addEventListener('timeupdate', () => {
     if (!current || !current.vod || !hls || video.seeking || !video.currentTime) { return; }
     lastTime = video.currentTime;
@@ -1014,16 +1320,16 @@
     if (document.activeElement === $('q')) {
       // 65376: TV 키보드 완료, 65385: 취소
       if (e.keyCode === 13 || e.keyCode === 65376) { e.preventDefault(); submitSearch(); }
-      if (e.keyCode === 10009 || e.keyCode === 27 || e.keyCode === 65385) { e.preventDefault(); $('q').blur(); }
+      if (e.keyCode === 10009 || e.keyCode === 27 || e.keyCode === 65385) { e.preventDefault(); closeSearch(); }
       return;
     }
     const k = KEYS[e.keyCode];
     if (!k) { return; }
     e.preventDefault();
-    if (current) { playerKey(k, e.repeat); } else { lastKey = Date.now(); browseKey(k); }
+    if (busy) { return; }
+    if (current) { playerKey(k, e.repeat); } else { browseKey(k); }
   });
 
-  TABS.forEach((t) => $('tabs').appendChild(el('tab', t[1])));
   $('chat').appendChild(el('')).id = 'lines';
   layoutChat();
   hideBar();
@@ -1033,22 +1339,24 @@
   font.href = 'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css';
   document.head.appendChild(font);
 
-  // 첫 목록이 준비될 때까지 노이즈(main.html)를 보여준다.
-  const splash = $('splash');
-  // 소리가 늦게 나는 TV에서는 소리가 들릴 때까지 최대 1.8초 기다린다. 아무 버튼이나 누르면 바로 넘어간다.
-  const heard = (left) => (left <= 0 || !window.zzkHeard || window.zzkHeard() ? null : wait(100).then(() => heard(left - 1)));
-  const minimum = new Promise((r) => { skipIntro = r; wait(900).then(() => heard(9)).then(r); });
-  // 서비스가 끝내 응답하지 않아도 목록을 열어 오류와 재시도 방법을 보여준다.
-  const listed = waitService(20).catch(() => {}).then(() => {
-    openTab(0);
-    const limit = Date.now() + 6000;
-    const check = () => (items.length || $('msg').textContent || Date.now() > limit ? null : wait(100).then(check));
-    return check();
-  });
+  run(true);
+  // 첫 목록이 준비될 때까지 인트로(main.html)를 보여준다. 아무 버튼이나 누르면 기다리지 않고 넘어간다.
+  const minimum = new Promise((r) => { skipIntro = r; wait(Math.max(0, 1700 - performance.now() + (window.zzkIntro || 0))).then(r); });
+  // 서비스가 끝내 응답하지 않아도 오류와 재시도 방법을 보여준다.
+  const listed = waitService(20).catch(() => {}).then(openHome);
   Promise.all([listed, minimum]).then(() => {
     skipIntro = null;
-    splash.className = 'off';
-    if (window.zzkHush) { window.zzkHush(); }
-    setTimeout(() => { splash.style.display = 'none'; }, 400);
+    dark = false;
+    run(true);
+    $('intro').className = 'gone';
+    // 가운데에서 가까운 화면부터 켜진다.
+    all().forEach((p) => {
+      setTimeout(() => { p.o.el.classList.remove('dark'); }, 280 + Math.min(900, Math.hypot((p.a - HOME) * 20, p.y - H / 2) * 0.8));
+    });
+    return fly(1700, out);
+  }).then(() => {
+    $('intro').style.display = 'none';
+    setMode('wall');
+    busy = false;
   });
 }());
